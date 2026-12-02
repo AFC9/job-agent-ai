@@ -1,0 +1,73 @@
+{
+  "basics": {
+    "fullName": "Alex Rivera",
+    "email": "alex.rivera@example.com",
+    "phone": "+1-555-014-8921",
+    "location": "San Francisco, CA",
+    "workAuthorization": "Authorized to work in the US without sponsorship",
+    "linkedin": "https://linkedin.com/in/alexrivera",
+    "github": "https://github.com/alexrivera",
+    "portfolio": "https://alexrivera.dev",
+    "targetTitles": [
+      "Full Stack Engineer",
+      "Backend Software Engineer",
+      "Software Engineer"
+    ],
+    "summary": "Software engineer with 4 years of production experience building Node.js/TypeScript APIs, React web apps, and PostgreSQL data pipelines."
+  },
+  "skills": {
+    "languages": ["JavaScript", "TypeScript", "Python", "SQL"],
+    "frameworks": ["Node.js", "Express", "React", "Next.js", "Playwright"],
+    "databases": ["PostgreSQL", "Redis", "MongoDB"],
+    "cloudAndInfra": ["AWS", "Docker", "GitHub Actions", "Terraform"],
+    "practices": ["REST APIs", "GraphQL", "CI/CD", "Automated Testing", "Observability"]
+  },
+  "experience": [
+    {
+      "company": "Northstar Cloud",
+      "title": "Software Engineer II",
+      "location": "San Francisco, CA",
+      "startDate": "2023-03",
+      "endDate": "Present",
+      "highlights": [
+        "Built a multi-tenant billing webhook processor in Node.js and PostgreSQL handling 1.8M monthly events with idempotent retries, cutting failed invoice syncs by 64%.",
+        "Reduced P95 search latency from 420ms to 95ms by replacing N+1 ORM queries with indexed SQL CTEs and Redis read-through caching.",
+        "Added Playwright end-to-end checkout tests in GitHub Actions, catching 11 regression bugs before production releases over two quarters.",
+        "Led migration of 14 Express endpoints to typed TypeScript schemas with Zod validation, eliminating malformed payload 500 errors."
+      ]
+    },
+    {
+      "company": "HarborPay",
+      "title": "Software Engineer",
+      "location": "Remote",
+      "startDate": "2021-06",
+      "endDate": "2023-02",
+      "highlights": [
+        "Developed React merchant onboarding flows and document upload validation that raised self-serve activation from 58% to 74%.",
+        "Designed an asynchronous PDF statement export worker using AWS SQS and Node.js streams, keeping API response times under 120ms.",
+        "Wrote unit and integration tests covering payout reconciliation jobs, increasing branch coverage on core ledger code from 45% to 88%."
+      ]
+    }
+  ],
+  "projects": [
+    {
+      "name": "QueryLint",
+      "tech": ["TypeScript", "PostgreSQL", "CLI"],
+      "description": "Open-source CLI that parses EXPLAIN ANALYZE plans and flags sequential scans on tables over 100k rows inside CI pull requests."
+    }
+  ],
+  "education": [
+    {
+      "institution": "University of California, Davis",
+      "degree": "B.S. in Computer Science",
+      "graduationDate": "2021"
+    }
+  ],
+  "applicationAnswers": {
+    "whyThisCompany": "I look for engineering teams shipping user-facing products with clear reliability metrics and pragmatic architecture.",
+    "noticePeriod": "2 weeks",
+    "salaryExpectation": "Open / negotiable based on total compensation",
+    "relocation": "Open to remote or hybrid in SF Bay Area",
+    "requireSponsorship": "No"
+  }
+}

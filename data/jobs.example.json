@@ -1,0 +1,8 @@
+[
+  {
+    "company": "Acme Payments",
+    "title": "Backend Software Engineer",
+    "url": "https://boards.greenhouse.io/example/jobs/123",
+    "jdText": "We are hiring a Backend Software Engineer to build high-reliability billing and webhook pipelines. Requirements: 3+ years with Node.js and TypeScript, strong PostgreSQL query optimization and schema design, Redis caching, AWS SQS or message queues, REST APIs, and automated testing in CI/CD with GitHub Actions."
+  }
+]

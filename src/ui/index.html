@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Local Job Apply Agent</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --good: #22c55e;
+      --warn: #f59e0b;
+      --bad: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px;
+    }
+    .container { max-width: 1140px; margin: 0 auto; display: grid; gap: 20px; }
+    header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+    h1 { margin: 0; font-size: 22px; }
+    .status-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .pill { font-size: 12px; padding: 5px 10px; border-radius: 999px; background: var(--card); border: 1px solid var(--border); color: var(--muted); }
+    .pill.ok { border-color: var(--good); color: #86efac; }
+    .pill.warn { border-color: var(--warn); color: #fde68a; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 18px;
+    }
+    label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
+    input, textarea {
+      width: 100%;
+      background: #0f172a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 9px 11px;
+      font-size: 14px;
+    }
+    textarea { min-height: 125px; resize: vertical; font-family: inherit; }
+    button {
+      margin-top: 10px;
+      background: var(--accent);
+      color: #0f172a;
+      border: none;
+      border-radius: 6px;
+      padding: 9px 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.secondary { background: transparent; color: var(--text); border: 1px solid var(--border); }
+    button.good { background: var(--good); color: #052e16; }
+    button:disabled { opacity: 0.5; cursor: wait; }
+    .metrics { display: flex; gap: 12px; flex-wrap: wrap; margin: 12px 0; }
+    .metric { background: #0f172a; border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; }
+    .metric span { display: block; font-size: 11px; color: var(--muted); }
+    .metric strong { font-size: 18px; }
+    .tag { display: inline-block; font-size: 12px; padding: 3px 8px; border-radius: 4px; margin: 2px; background: #0f172a; border: 1px solid var(--border); }
+    .tag.good { border-color: var(--good); color: #86efac; }
+    .tag.bad { border-color: var(--bad); color: #fca5a5; }
+    pre {
+      background: #0f172a;
+      border: 1px solid var(--border);
+      padding: 12px;
+      border-radius: 6px;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 500; }
+    .hint { font-size: 12px; color: var(--muted); margin-top: 6px; line-height: 1.4; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Local Job Apply Agent</h1>
+      <div class="status-row">
+        <div id="profileBadge" class="pill warn">No resume uploaded</div>
+        <div id="chromeBadge" class="pill warn">Chrome CDP: Not connected</div>
+        <div id="llmBadge" class="pill">LLM: ...</div>
+        <button type="button" class="secondary" style="margin:0;padding:5px 10px;font-size:12px;" onclick="launchChrome()">Launch Chrome (Keep Logins)</button>
+      </div>
+    </header>
+
+    <div class="card">
+      <h2 style="margin-top:0;font-size:16px;">1. Your Generic Resume (Required First)</h2>
+      <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
+        <input id="resumeFile" type="file" accept=".pdf,.docx,.txt,.md,.json" style="max-width:340px;" />
+        <button id="uploadBtn" type="button" style="margin:0;" onclick="uploadResume()">Upload &amp; Parse My Resume</button>
+        <button type="button" class="secondary" style="margin:0;" onclick="toggleProfileEditor()">View / Edit Parsed Profile</button>
+      </div>
+      <div id="uploadMsg" class="hint">Upload your generic PDF, DOCX, TXT, or Markdown resume. Every tailored resume will strictly use YOUR experience and skills.</div>
+      <div id="profileEditorBox" style="display:none;margin-top:12px;">
+        <textarea id="profileJsonText" style="min-height:220px;font-family:monospace;font-size:12px;"></textarea>
+        <button type="button" class="secondary" onclick="saveProfileJson()">Save Edited Profile</button>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h2 style="margin-top:0;font-size:16px;">2. Job &amp; Application Links</h2>
+        <label>Job Description (JD) Link</label>
+        <input id="jdUrl" placeholder="https://company.com/careers/role-123" />
+        <div class="hint">Used to read the JD. If Application Form URL below is blank, the agent scans this page for the Apply button and clicks it.</div>
+
+        <label>Application Form URL (optional — use if form link is different from JD link)</label>
+        <input id="applyUrl" placeholder="https://boards.greenhouse.io/company/jobs/123#app" />
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div>
+            <label>Company (optional)</label>
+            <input id="company" placeholder="Acme Corp" />
+          </div>
+          <div>
+            <label>Role Title (optional)</label>
+            <input id="title" placeholder="Full Stack Engineer" />
+          </div>
+        </div>
+        <label>Job Description Text (optional if JD link loads, or paste directly)</label>
+        <textarea id="jdText" placeholder="Paste the job description here if the site blocks scraping..."></textarea>
+
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <button id="tailorBtn" onclick="tailorJob(false)">Tailor Resume Only</button>
+          <button id="tailorApplyBtn" class="good" onclick="tailorJob(true)">Tailor &amp; Auto-Apply in New Chrome Tab</button>
+        </div>
+        <div id="tailorMsg" class="hint"></div>
+      </div>
+
+      <div class="card">
+        <h2 style="margin-top:0;font-size:16px;">3. ATS &amp; Anti-AI-Slop Report</h2>
+        <div id="reportEmpty" style="color:var(--muted);font-size:14px;">Upload your resume, then tailor a job on the left.</div>
+        <div id="reportBox" style="display:none;">
+          <div class="metrics">
+            <div class="metric"><span>Candidate</span><strong id="candName" style="font-size:14px;">-</strong></div>
+            <div class="metric"><span>ATS Score</span><strong id="atsScore">-</strong></div>
+            <div class="metric"><span>Profile Fit</span><strong id="fitScore">-</strong></div>
+            <div class="metric"><span>Slop Score (0=best)</span><strong id="slopScore">-</strong></div>
+          </div>
+          <div style="font-size:13px;margin-bottom:8px;"><strong>Matched ATS Keywords:</strong><div id="matchedTags"></div></div>
+          <div style="font-size:13px;margin-bottom:8px;"><strong>True Profile Gaps (not fabricated):</strong><div id="gapTags"></div></div>
+          <div style="font-size:13px;margin-bottom:8px;"><strong>Anti-Slop Findings:</strong><div id="slopFindings" style="color:var(--muted);"></div></div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;">
+            <a id="pdfLink" href="#" target="_blank"><button type="button" class="secondary">Open Tailored PDF</button></a>
+            <button id="applyBtn" type="button" onclick="openAndFill()">Open New Chrome Tab &amp; Auto-Fill</button>
+          </div>
+          <div id="applyMsg" class="hint"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" id="previewCard" style="display:none;">
+      <h2 style="margin-top:0;font-size:16px;">Tailored Resume Preview (Summary, Cover Note &amp; Bullets)</h2>
+      <pre id="resumePreview"></pre>
+    </div>
+
+    <div class="card">
+      <h2 style="margin-top:0;font-size:16px;">Application Tracker</h2>
+      <table>
+        <thead>
+          <tr><th>Company</th><th>Role</th><th>ATS</th><th>Fit</th><th>Slop</th><th>Status</th><th>Actions</th></tr>
+        </thead>
+        <tbody id="appsBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    let currentReport = null;
+
+    async function refreshStatus() {
+      const res = await fetch('/api/status');
+      const data = await res.json();
+
+      const pBadge = document.getElementById('profileBadge');
+      if (data.hasProfile && data.profileSummary) {
+        pBadge.textContent = `Resume: ${data.profileSummary.fullName} (${data.profileSummary.skillsCount} skills)`;
+        pBadge.className = 'pill ok';
+      } else {
+        pBadge.textContent = 'No resume uploaded';
+        pBadge.className = 'pill warn';
+      }
+
+      const cBadge = document.getElementById('chromeBadge');
+      if (data.chromeCdpReady) {
+        cBadge.textContent = 'Chrome CDP: Connected (New Tab Ready)';
+        cBadge.className = 'pill ok';
+      } else {
+        cBadge.textContent = 'Chrome CDP: Click "Launch Chrome" to keep Google login';
+        cBadge.className = 'pill warn';
+      }
+
+      document.getElementById('llmBadge').textContent = `LLM: ${data.llmProvider}`;
+      renderApps(data.applications || []);
+    }
+
+    async function launchChrome() {
+      const res = await fetch('/api/chrome/launch', { method: 'POST' });
+      const data = await res.json();
+      alert(data.message || data.error || 'Chrome launched');
+      setTimeout(refreshStatus, 1500);
+    }
+
+    async function uploadResume() {
+      const fileInput = document.getElementById('resumeFile');
+      const msg = document.getElementById('uploadMsg');
+      const file = fileInput.files?.[0];
+      if (!file) {
+        msg.textContent = 'Choose a .pdf, .docx, .txt, or .md resume file first.';
+        return;
+      }
+      const btn = document.getElementById('uploadBtn');
+      btn.disabled = true;
+      msg.textContent = `Parsing ${file.name}...`;
+
+      try {
+        const buffer = await file.arrayBuffer();
+        const bytes = new Uint8Array(buffer);
+        let binary = '';
+        for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+        const contentBase64 = btoa(binary);
+
+        const res = await fetch('/api/profile/upload', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ filename: file.name, contentBase64 }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Upload failed');
+
+        const b = data.profile.basics || {};
+        msg.textContent = `Loaded resume for ${b.fullName || 'Candidate'} (${b.email || 'no email'}). Click "View / Edit Parsed Profile" to inspect or adjust details.`;
+        refreshStatus();
+      } catch (e) {
+        msg.textContent = 'Upload error: ' + e.message;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function toggleProfileEditor() {
+      const box = document.getElementById('profileEditorBox');
+      if (box.style.display === 'none') {
+        const res = await fetch('/api/profile');
+        if (!res.ok) {
+          alert('Upload your resume first.');
+          return;
+        }
+        const profile = await res.json();
+        document.getElementById('profileJsonText').value = JSON.stringify(profile, null, 2);
+        box.style.display = 'block';
+      } else {
+        box.style.display = 'none';
+      }
+    }
+
+    async function saveProfileJson() {
+      try {
+        const parsed = JSON.parse(document.getElementById('profileJsonText').value);
+        const res = await fetch('/api/profile', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(parsed),
+        });
+        if (!res.ok) throw new Error('Save failed');
+        document.getElementById('uploadMsg').textContent = 'Saved updated profile.';
+        refreshStatus();
+      } catch (e) {
+        alert('Invalid JSON: ' + e.message);
+      }
+    }
+
+    function renderApps(apps) {
+      const body = document.getElementById('appsBody');
+      body.innerHTML = apps.map(a => `
+        <tr>
+          <td>${escapeHtml(a.company)}</td>
+          <td>${escapeHtml(a.title)}</td>
+          <td>${a.atsScore ?? '-'}%</td>
+          <td>${a.fitScore ?? '-'}%</td>
+          <td>${a.slopScore ?? '-'}</td>
+          <td>${escapeHtml(a.status)}</td>
+          <td>
+            <button class="secondary" style="margin:0;padding:4px 8px;font-size:12px;" onclick="loadReport('${a.jobId}')">Inspect</button>
+            <button class="secondary" style="margin:0;padding:4px 8px;font-size:12px;" onclick="markStatus('${a.jobId}','applied')">Mark Applied</button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    async function tailorJob(autoApplyAfter) {
+      const tBtn = document.getElementById('tailorBtn');
+      const aBtn = document.getElementById('tailorApplyBtn');
+      const msg = document.getElementById('tailorMsg');
+      tBtn.disabled = true;
+      aBtn.disabled = true;
+      msg.textContent = 'Reading JD, tailoring resume for YOU, checking ATS & anti-slop...';
+
+      try {
+        const res = await fetch('/api/tailor', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            jdUrl: document.getElementById('jdUrl').value.trim(),
+            applyUrl: document.getElementById('applyUrl').value.trim(),
+            company: document.getElementById('company').value.trim(),
+            title: document.getElementById('title').value.trim(),
+            jdText: document.getElementById('jdText').value.trim(),
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Tailor failed');
+        showReport(data);
+        msg.textContent = data.usedLlm
+          ? 'Tailored with LLM + anti-slop loop.'
+          : 'Tailored with deterministic engine (configure .env for LLM rewriting).';
+        refreshStatus();
+
+        if (autoApplyAfter) {
+          await openAndFill();
+        }
+      } catch (e) {
+        msg.textContent = 'Error: ' + e.message;
+      } finally {
+        tBtn.disabled = false;
+        aBtn.disabled = false;
+      }
+    }
+
+    async function loadReport(jobId) {
+      const res = await fetch('/api/report/' + encodeURIComponent(jobId));
+      if (res.ok) showReport(await res.json());
+    }
+
+    function showReport(report) {
+      currentReport = report;
+      document.getElementById('reportEmpty').style.display = 'none';
+      document.getElementById('reportBox').style.display = 'block';
+      document.getElementById('previewCard').style.display = 'block';
+
+      document.getElementById('candName').textContent = report.candidateName || report.tailoredResume?.basics?.fullName || '-';
+      document.getElementById('atsScore').textContent = report.finalAts.atsScore + '%';
+      document.getElementById('fitScore').textContent = report.finalAts.fitScore + '%';
+      document.getElementById('slopScore').textContent = report.antiSlop.slopScore;
+      document.getElementById('pdfLink').href = '/api/pdf/' + encodeURIComponent(report.jobId);
+
+      document.getElementById('matchedTags').innerHTML =
+        (report.finalAts.matchedInResume || []).map(k => `<span class="tag good">${escapeHtml(k)}</span>`).join('') || '<span class="tag">None</span>';
+      document.getElementById('gapTags').innerHTML =
+        (report.finalAts.missingFromProfile || []).map(k => `<span class="tag bad">${escapeHtml(k)}</span>`).join('') || '<span class="tag good">None</span>';
+
+      document.getElementById('slopFindings').innerHTML = report.antiSlop.findings.length
+        ? report.antiSlop.findings.map(f => `<div>• [${f.severity}] ${escapeHtml(f.location)}: ${escapeHtml(f.message)}</div>`).join('')
+        : 'Clean! Zero AI-slop clichés or ungrounded claims detected.';
+
+      const r = report.tailoredResume;
+      const lines = [
+        `NAME: ${r.basics?.fullName || ''} (${r.basics?.email || ''})\n`,
+        `SUMMARY:\n${r.summary}\n`,
+        `COVER NOTE:\n${report.coverNote || '-'}\n`,
+        ...r.experience.map(e => `${e.title} @ ${e.company}\n` + (e.highlights || []).map(h => `  • ${h}`).join('\n'))
+      ];
+      document.getElementById('resumePreview').textContent = lines.join('\n');
+    }
+
+    async function openAndFill() {
+      if (!currentReport) return;
+      const msg = document.getElementById('applyMsg');
+      const jdUrl = document.getElementById('jdUrl').value.trim() || currentReport.job?.jdUrl || '';
+      const applyUrl = document.getElementById('applyUrl').value.trim() || currentReport.job?.applyUrl || '';
+      if (!jdUrl && !applyUrl) {
+        msg.textContent = 'Enter a Job Description URL or Application Form URL first.';
+        return;
+      }
+
+      msg.textContent = applyUrl
+        ? 'Opening Application Form URL in new Chrome tab & filling fields...'
+        : 'Opening JD link in new Chrome tab, scanning for Apply button, and filling fields...';
+
+      const res = await fetch('/api/apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jobId: currentReport.jobId, jdUrl, applyUrl })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        msg.textContent = 'Error: ' + data.error;
+        return;
+      }
+      msg.textContent = `[${data.browserMode}] ${data.clickedApply ? `Clicked "${data.clickedApply}". ` : ''}${data.note}`;
+      refreshStatus();
+    }
+
+    async function markStatus(jobId, status) {
+      await fetch('/api/applications/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jobId, status })
+      });
+      refreshStatus();
+    }
+
+    function escapeHtml(s) {
+      return String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+
+    refreshStatus();
+  </script>
+</body>
+</html>

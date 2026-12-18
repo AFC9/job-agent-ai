@@ -1,12 +1,16 @@
-# Local Job Apply Agent
+# Volatile — Local AI Job Apply Agent
 
-A 100% locally run AI agent that parses **your** uploaded generic resume (PDF, DOCX, TXT, MD), tailors it to each company's job description, optimizes for ATS keywords **without inventing fake experience**, strips out "AI slop" phrasing via an automated critique loop, generates an ATS-parseable PDF, and opens a **new tab in your Chrome window** to scan for the Apply button and pre-fill the application for your final review.
+A 100% locally run AI career agent (**Volatile**) that crawls live private job boards and Government job notifications across all fields, scores openings against your uploaded resume or entered skills/qualifications, tailors ATS-optimized resumes without inventing fake experience, strips out "AI slop" phrasing via an automated critique loop, generates an ATS-parseable PDF, and opens a **new tab in your Chrome window** to scan for the Apply button and pre-fill applications for your final review.
+
+## Project Structure
+- `backend/` — Node.js HTTP API server (`server.js`), CLI (`cli.js`), config (`config.js`), core matching/crawling/tailoring/PDF engines (`core/`), LLM client (`llm/`), and Chrome Playwright automation (`browser/`).
+- `frontend/` — Static web UI (`index.html`, `styles.css`, `app.js`, and `assets/`).
+- `data/` & `output/` — Local profile, discovered jobs, application history, and generated PDFs.
 
 ## Setup & How to Run Locally
 
-### 1. Start the Local Web Dashboard
+### 1. Start the Backend & Web Dashboard
 ```zsh
-cd /Users/ashishmane/.gemini/antigravity/scratch/job-apply-agent
 npm run ui
 ```
 Then open `http://127.0.0.1:3456` in your browser.
@@ -32,6 +36,7 @@ npm start -- import-resume /path/to/your-resume.pdf
 ### CLI Usage
 ```zsh
 npm start -- import-resume /path/to/your-resume.pdf
+npm start -- discover --type all --skills "React,Node.js" --qual "B.Tech Electronics" --exp 2
 npm run chrome
 npm start -- tailor --jd-url "https://company.com/careers/role" --apply-url "https://boards.greenhouse.io/company/jobs/123"
 npm start -- apply --jd-url "https://company.com/careers/role"

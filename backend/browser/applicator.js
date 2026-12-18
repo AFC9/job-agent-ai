@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { spawn } from 'node:child_process';
 import readline from 'node:readline/promises';
 import { chromium } from 'playwright';
 import { getConfig } from '../config.js';
@@ -16,6 +17,29 @@ function splitName(fullName = '') {
 }
 
 /**
+ * Resolves the local Google Chrome executable path if available.
+ */
+export function resolveChromeExecutable(cfg = getConfig()) {
+  if (cfg.browser.executablePath && fs.existsSync(cfg.browser.executablePath)) {
+    return cfg.browser.executablePath;
+  }
+  const macChrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  return fs.existsSync(macChrome) ? macChrome : undefined;
+}
+
+/**
+ * Extracts the numeric CDP port from a CDP URL (defaults to 9222).
+ */
+export function getCdpPort(cdpUrl = 'http://127.0.0.1:9222') {
+  try {
+    const parsed = new URL(cdpUrl);
+    return Number(parsed.port) || 9222;
+  } catch {
+    return 9222;
+  }
+}
+
+/**
  * Checks whether an existing Google Chrome instance has CDP listening (default http://127.0.0.1:9222).
  */
 export async function isChromeCdpAvailable(cdpUrl) {
@@ -30,16 +54,72 @@ export async function isChromeCdpAvailable(cdpUrl) {
 }
 
 /**
- * Opens a NEW TAB inside the user's real Chrome window (via CDP if available),
- * or falls back to launching Google Chrome with a persistent profile that stays logged in.
+ * Launches Google Chrome with remote debugging enabled and the unified persistent profile,
+ * waiting briefly until CDP is ready so tabs stay in the same signed-in Chrome profile.
+ */
+export async function launchChromeWithCdp(cfg = getConfig()) {
+  const cdpUrl = cfg.browser.cdpUrl || 'http://127.0.0.1:9222';
+  if (await isChromeCdpAvailable(cdpUrl)) {
+    return { alreadyRunning: true, cdpUrl, userDataDir: cfg.browserProfileDir };
+  }
+
+  const chromeBin = resolveChromeExecutable(cfg);
+  if (!chromeBin) {
+    throw new Error('Google Chrome executable not found. Set BROWSER_EXECUTABLE_PATH in .env.');
+  }
+
+  ensureDir(cfg.browserProfileDir);
+  const args = [
+    `--remote-debugging-port=${getCdpPort(cdpUrl)}`,
+    `--user-data-dir=${cfg.browserProfileDir}`,
+    '--no-first-run',
+    '--no-default-browser-check',
+  ];
+  if (cfg.browser.profileDirectory) {
+    args.push(`--profile-directory=${cfg.browser.profileDirectory}`);
+  }
+
+  const child = spawn(chromeBin, args, { detached: true, stdio: 'ignore' });
+  child.unref();
+
+  const deadline = Date.now() + 6000;
+  while (Date.now() < deadline) {
+    if (await isChromeCdpAvailable(cdpUrl)) {
+      return { launched: true, cdpUrl, userDataDir: cfg.browserProfileDir };
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+
+  throw new Error(
+    `Chrome did not expose CDP at ${cdpUrl}. If Chrome is already running with "${cfg.browserProfileDir}" without remote debugging, quit that Chrome window and retry.`
+  );
+}
+
+async function connectToCdpNewTab(cdpUrl) {
+  const browser = await chromium.connectOverCDP(cdpUrl, { noDefaults: true });
+  const context = browser.contexts()[0];
+  if (!context) {
+    throw new Error('Connected to Chrome over CDP, but no non-incognito Chrome window context is open.');
+  }
+  const page = await context.newPage();
+  return { mode: 'chrome-cdp-new-tab', browser, context, page, shouldCloseContext: false };
+}
+
+/**
+ * Opens a NEW TAB inside the same Chrome profile (via CDP when available, or launching
+ * Chrome with CDP and the unified persistent profile). Never opens an incognito window.
  */
 async function openNewTabInBrowser(cfg) {
   const cdpUrl = cfg.browser.cdpUrl;
   if (cdpUrl && (await isChromeCdpAvailable(cdpUrl))) {
-    const browser = await chromium.connectOverCDP(cdpUrl);
-    const context = browser.contexts()[0] || (await browser.newContext());
-    const page = await context.newPage();
-    return { mode: 'chrome-cdp-new-tab', browser, context, page, shouldCloseContext: false };
+    return connectToCdpNewTab(cdpUrl);
+  }
+
+  const chromePath = resolveChromeExecutable(cfg);
+
+  if (!cfg.browser.headless && chromePath && cdpUrl) {
+    await launchChromeWithCdp(cfg);
+    return connectToCdpNewTab(cdpUrl);
   }
 
   if (activePersistentContext) {
@@ -57,19 +137,16 @@ async function openNewTabInBrowser(cfg) {
     }
   }
 
-  const chromePath =
-    cfg.browser.executablePath && fs.existsSync(cfg.browser.executablePath)
-      ? cfg.browser.executablePath
-      : fs.existsSync('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
-        ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-        : undefined;
-
   try {
     const context = await chromium.launchPersistentContext(cfg.browserProfileDir, {
       headless: cfg.browser.headless,
       executablePath: chromePath,
       viewport: null,
-      args: ['--no-first-run', '--no-default-browser-check'],
+      args: [
+        '--no-first-run',
+        '--no-default-browser-check',
+        ...(cfg.browser.profileDirectory ? [`--profile-directory=${cfg.browser.profileDirectory}`] : []),
+      ],
     });
     activePersistentContext = context;
     context.on('close', () => {
@@ -83,16 +160,12 @@ async function openNewTabInBrowser(cfg) {
     return { mode: 'persistent-chrome', context, page, shouldCloseContext: true };
   } catch (err) {
     const msg = String(err?.message || '');
-    if (!msg.includes('existing browser session') && !msg.includes('ProcessSingleton')) {
-      throw err;
+    if (msg.includes('existing browser session') || msg.includes('ProcessSingleton')) {
+      throw new Error(
+        `Chrome profile "${cfg.browserProfileDir}" is already open without CDP on ${cdpUrl}. Quit that Chrome window or enable remote debugging instead of opening an incognito window.`
+      );
     }
-    const browser = await chromium.launch({
-      headless: cfg.browser.headless,
-      executablePath: chromePath,
-    });
-    const context = await browser.newContext({ viewport: null });
-    const page = await context.newPage();
-    return { mode: 'temporary-chrome', browser, context, page, shouldCloseContext: true };
+    throw err;
   }
 }
 
@@ -154,10 +227,32 @@ export async function scanAndClickApplyButton(page, context) {
   return { page, clickedApply: null, navigated: false };
 }
 
+function normalizeLabelForMatch(descriptor = '') {
+  return String(descriptor)
+    .split('|')[0]
+    .replace(/\*+/g, ' ')
+    .replace(/\(required\)|\(optional\)/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function matchStandardField(descriptor, standardFieldMap) {
+  const primary = normalizeLabelForMatch(descriptor);
+  const candidates = [primary, descriptor].filter(Boolean);
+  for (const rule of standardFieldMap) {
+    if (!rule.value) continue;
+    if (rule.exclude && candidates.some((text) => rule.exclude.test(text))) continue;
+    if (candidates.some((text) => rule.match.test(text))) {
+      return rule;
+    }
+  }
+  return null;
+}
+
 /**
  * Inspects all frames (main page + iframes) for visible inputs & file uploads,
- * fills standard contact details, uploads the tailored resume PDF, fills dropdowns,
- * and drafts answers to custom screening questions.
+ * fills standard contact details, uploads the tailored resume PDF, fills dropdowns/radios,
+ * and drafts answers to custom screening questions (including Google Forms).
  */
 export async function fillApplicationFormOnPage(activePage, { profile, resumePdfPath, coverNote, job, llm }) {
   const { firstName, lastName } = splitName(profile.basics?.fullName);
@@ -167,13 +262,23 @@ export async function fillApplicationFormOnPage(activePage, { profile, resumePdf
     { match: /\bfull.?name\b|\byour name\b|\bcandidate.?name\b/i, value: basics.fullName, label: 'Full Name' },
     { match: /first.?name|given.?name|\bfname\b/i, value: firstName, label: 'First Name' },
     { match: /last.?name|family.?name|surname|\blname\b/i, value: lastName, label: 'Last Name' },
-    { match: /(?:^|\|\s*)name(?:\s*\||$)/i, value: basics.fullName, label: 'Full Name' },
+    {
+      match: /^(?:your\s+)?name$/i,
+      value: basics.fullName,
+      label: 'Full Name',
+    },
+    {
+      match: /\bname\b/i,
+      exclude: /\b(company|organization|employer|school|college|university|project|file|user|middle|last|first|sur|given|manager|referr)\b/i,
+      value: basics.fullName,
+      label: 'Full Name',
+    },
     { match: /e-?mail/i, value: basics.email, label: 'Email' },
-    { match: /phone|mobile|\btel\b/i, value: basics.phone, label: 'Phone' },
+    { match: /phone|mobile|\btel\b|contact.?no|contact.?number|whatsapp/i, value: basics.phone, label: 'Phone' },
     { match: /linkedin/i, value: basics.linkedin, label: 'LinkedIn' },
     { match: /github/i, value: basics.github, label: 'GitHub' },
     { match: /portfolio|website|personal.?url|blog/i, value: basics.portfolio, label: 'Website' },
-    { match: /location|\bcity\b|address/i, value: basics.location, label: 'Location' },
+    { match: /location|\bcity\b|address|where are you based/i, value: basics.location, label: 'Location' },
   ];
 
   const filledFields = [];
@@ -200,9 +305,23 @@ export async function fillApplicationFormOnPage(activePage, { profile, resumePdf
       }
     }
 
-    // 2. Discover visible text inputs, textareas, and selects with rich label context
+    // 2. Discover visible text inputs, textareas, and selects with rich label context (including aria-labelledby for Google Forms)
     const fields = await frame
       .evaluate(() => {
+        function resolveAriaLabelledBy(el) {
+          const raw = el.getAttribute('aria-labelledby');
+          if (!raw) return '';
+          return raw
+            .split(/\s+/)
+            .map((id) => {
+              const target = document.getElementById(id);
+              return target ? (target.innerText || target.textContent || '').trim() : '';
+            })
+            .filter(Boolean)
+            .join(' ')
+            .trim();
+        }
+
         const els = Array.from(document.querySelectorAll('input, textarea, select'));
         return els
           .filter((el) => {
@@ -222,8 +341,15 @@ export async function fillApplicationFormOnPage(activePage, { profile, resumePdf
               if (parentLabel) labelText = parentLabel.textContent || '';
             }
             if (!labelText) {
-              const container = el.closest('.field, .application-field, [role="group"], fieldset, .form-group, li, div');
-              const containerLabel = container?.querySelector('label, legend, p, span');
+              labelText = resolveAriaLabelledBy(el);
+            }
+            if (!labelText) {
+              const container = el.closest(
+                '[role="listitem"], [role="group"], fieldset, .field, .application-field, .form-group, .Qr7Oae, li'
+              );
+              const containerLabel = container?.querySelector(
+                '[role="heading"], legend, label, .M7eMe, h1, h2, h3, h4, p, span'
+              );
               if (containerLabel) labelText = containerLabel.textContent || '';
             }
 
@@ -240,8 +366,8 @@ export async function fillApplicationFormOnPage(activePage, { profile, resumePdf
               .trim();
 
             const attrName = 'data-agent-field-idx';
-            el.setAttribute(attrName, `${window.location.pathname.length}-${idx}`);
             const marker = `${window.location.pathname.length}-${idx}`;
+            el.setAttribute(attrName, marker);
 
             const options =
               el.tagName.toLowerCase() === 'select'
@@ -277,42 +403,133 @@ export async function fillApplicationFormOnPage(activePage, { profile, resumePdf
 
       if (field.currentValue) continue;
 
-      let matchedStandard = false;
-      for (const rule of standardFieldMap) {
-        if (rule.value && rule.match.test(field.descriptor)) {
-          const loc = frame.locator(`[data-agent-field-idx="${field.marker}"]`);
-          await loc.fill(rule.value).catch(() => {});
-          await loc.dispatchEvent('change').catch(() => {});
-          filledFields.push({ label: rule.label, value: rule.value });
-          matchedStandard = true;
-          break;
-        }
-      }
-
-      if (!matchedStandard && field.descriptor) {
+      const matchedRule = matchStandardField(field.descriptor, standardFieldMap);
+      if (matchedRule) {
+        const loc = frame.locator(`[data-agent-field-idx="${field.marker}"]`);
+        await loc.fill(matchedRule.value).catch(() => {});
+        await loc.dispatchEvent('input').catch(() => {});
+        await loc.dispatchEvent('change').catch(() => {});
+        filledFields.push({ label: matchedRule.label, value: matchedRule.value });
+      } else if (field.descriptor) {
         customQuestions.push(field);
       }
     }
 
-    // 3. Draft concise answers for custom questions
+    // 3. Handle ARIA / Google Forms checkboxes (e.g. "Record <email>"), radio groups, and listboxes
+    const ariaControls = await frame
+      .evaluate(() => {
+        function resolveAriaLabelledBy(el) {
+          const raw = el.getAttribute('aria-labelledby');
+          if (!raw) return '';
+          return raw
+            .split(/\s+/)
+            .map((id) => {
+              const target = document.getElementById(id);
+              return target ? (target.innerText || target.textContent || '').trim() : '';
+            })
+            .filter(Boolean)
+            .join(' ')
+            .trim();
+        }
+
+        const items = [];
+        let idx = 0;
+
+        // Google Forms email consent checkbox
+        for (const cb of document.querySelectorAll('[role="checkbox"]')) {
+          const rect = cb.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) continue;
+          const label =
+            cb.getAttribute('aria-label') ||
+            resolveAriaLabelledBy(cb) ||
+            cb.closest('[role="listitem"], label, div')?.textContent ||
+            '';
+          const marker = `aria-cb-${idx++}`;
+          cb.setAttribute('data-agent-aria-idx', marker);
+          items.push({
+            kind: 'checkbox',
+            marker,
+            label: label.replace(/\s+/g, ' ').trim(),
+            checked: cb.getAttribute('aria-checked') === 'true',
+          });
+        }
+
+        // ARIA radiogroups (Google Forms multiple choice)
+        for (const rg of document.querySelectorAll('[role="radiogroup"]')) {
+          const rect = rg.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) continue;
+          const listItem = rg.closest('[role="listitem"], fieldset, .Qr7Oae');
+          const question =
+            resolveAriaLabelledBy(rg) ||
+            listItem?.querySelector('[role="heading"], .M7eMe, legend, label')?.textContent ||
+            rg.getAttribute('aria-label') ||
+            '';
+          const radios = Array.from(rg.querySelectorAll('[role="radio"]')).map((r, rIdx) => {
+            const rMarker = `aria-r-${idx}-${rIdx}`;
+            r.setAttribute('data-agent-aria-idx', rMarker);
+            return {
+              marker: rMarker,
+              text: (r.getAttribute('aria-label') || r.getAttribute('data-value') || r.textContent || '')
+                .replace(/\s+/g, ' ')
+                .trim(),
+              checked: r.getAttribute('aria-checked') === 'true',
+            };
+          });
+          idx++;
+          if (question && radios.length) {
+            items.push({ kind: 'radiogroup', question: question.replace(/\s+/g, ' ').trim(), options: radios });
+          }
+        }
+
+        return items;
+      })
+      .catch(() => []);
+
+    for (const ctrl of ariaControls) {
+      if (ctrl.kind === 'checkbox' && !ctrl.checked) {
+        const lower = ctrl.label.toLowerCase();
+        if (lower.includes('record') && lower.includes('email')) {
+          await frame.locator(`[data-agent-aria-idx="${ctrl.marker}"]`).click().catch(() => {});
+          filledFields.push({ label: 'Record Email Consent', value: 'Checked' });
+        }
+      } else if (ctrl.kind === 'radiogroup') {
+        if (ctrl.options.some((o) => o.checked)) continue;
+        const picked = pickSelectOption(
+          ctrl.question,
+          ctrl.options.map((o) => ({ value: o.marker, text: o.text })),
+          profile
+        );
+        if (picked) {
+          await frame.locator(`[data-agent-aria-idx="${picked.value}"]`).click().catch(() => {});
+          filledFields.push({ label: ctrl.question.slice(0, 50), value: picked.text });
+        }
+      }
+    }
+
+    // 4. Draft concise answers for custom questions
     for (const q of customQuestions.slice(0, 8)) {
       const lower = q.descriptor.toLowerCase();
       let answer = '';
-      if (lower.includes('cover') || lower.includes('why') || lower.includes('additional')) {
+      if (lower.includes('cover') || lower.includes('why') || lower.includes('additional') || lower.includes('about yourself')) {
         answer = coverNote || profile.applicationAnswers?.whyThisCompany || '';
-      } else if (lower.includes('salary') || lower.includes('compensation')) {
+      } else if (lower.includes('salary') || lower.includes('ctc') || lower.includes('compensation')) {
         answer = profile.applicationAnswers?.salaryExpectation || '';
-      } else if (lower.includes('notice') || lower.includes('start date')) {
+      } else if (lower.includes('notice') || lower.includes('start date') || lower.includes('availability')) {
         answer = profile.applicationAnswers?.noticePeriod || '';
-      } else if (lower.includes('sponsor') || lower.includes('authorized')) {
+      } else if (lower.includes('sponsor') || lower.includes('authorized') || lower.includes('visa')) {
         answer = profile.basics?.workAuthorization || profile.applicationAnswers?.requireSponsorship || '';
-      } else if (q.tag === 'textarea' || lower.includes('?')) {
+      } else if (lower.includes('experience') || lower.includes('years')) {
+        answer =
+          profile.applicationAnswers?.yearsOfExperience ||
+          (await draftQuestionAnswer({ question: q.descriptor, profile, job, llm }));
+      } else if (q.tag === 'textarea' || lower.includes('?') || q.tag === 'input') {
         answer = await draftQuestionAnswer({ question: q.descriptor, profile, job, llm });
       }
 
       if (answer) {
         const loc = frame.locator(`[data-agent-field-idx="${q.marker}"]`);
         await loc.fill(answer).catch(() => {});
+        await loc.dispatchEvent('input').catch(() => {});
         await loc.dispatchEvent('change').catch(() => {});
         filledFields.push({ label: q.descriptor.slice(0, 60), value: answer });
       }
@@ -362,12 +579,20 @@ export async function launchAssistedApplication({
   }
 
   await activePage.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
-  await activePage.waitForTimeout(1800);
+  await activePage
+    .locator('input:visible, textarea:visible, select:visible, [role="radio"]:visible, [role="checkbox"]:visible')
+    .first()
+    .waitFor({ state: 'visible', timeout: 4000 })
+    .catch(() => {});
+  await activePage.waitForTimeout(800);
 
   let clickedApply = null;
   // If user didn't provide a separate applyUrl, check if an Apply button needs to be clicked first
   if (!applyUrl && jdUrl) {
-    const initialInputCount = await activePage.locator('input:visible, textarea:visible, input[type="file"]').count().catch(() => 0);
+    const initialInputCount = await activePage
+      .locator('input:visible, textarea:visible, input[type="file"], [role="radio"]:visible')
+      .count()
+      .catch(() => 0);
     if (initialInputCount < 2) {
       const scanResult = await scanAndClickApplyButton(activePage, session.context);
       activePage = scanResult.page;
@@ -375,15 +600,27 @@ export async function launchAssistedApplication({
     }
   }
 
-  const hasCaptcha = await activePage.evaluate(() => {
+  const pageSignals = await activePage.evaluate(() => {
     const html = document.body?.innerHTML?.toLowerCase() || '';
-    return (
-      html.includes('g-recaptcha') ||
-      html.includes('h-captcha') ||
-      html.includes('cf-turnstile') ||
-      html.includes('verify you are human')
-    );
+    const text = document.body?.innerText?.toLowerCase() || '';
+    return {
+      hasCaptcha:
+        html.includes('g-recaptcha') ||
+        html.includes('h-captcha') ||
+        html.includes('cf-turnstile') ||
+        html.includes('verify you are human'),
+      needsGoogleLogin:
+        window.location.hostname.includes('accounts.google.com') ||
+        text.includes('sign in to continue') ||
+        text.includes('you must sign in to view this form'),
+      hasGoogleDriveUpload:
+        window.location.hostname.includes('docs.google.com') &&
+        Array.from(document.querySelectorAll('[role="button"]')).some((b) =>
+          /add file/i.test(b.textContent || '')
+        ),
+    };
   });
+  const hasCaptcha = pageSignals.hasCaptcha;
 
   const filledFields = await fillApplicationFormOnPage(activePage, {
     profile,
@@ -393,16 +630,24 @@ export async function launchAssistedApplication({
     llm,
   });
 
+  let note;
+  if (pageSignals.needsGoogleLogin && filledFields.length === 0) {
+    note =
+      'Google Sign-In is required to view this form. Sign in once in this Chrome window, then click "Open New Chrome Tab & Auto-Fill" again.';
+  } else if (filledFields.length > 0) {
+    note = `Filled ${filledFields.length} fields in Chrome.${pageSignals.hasGoogleDriveUpload ? ' Upload your resume PDF via the Google Form "Add file" button.' : ''} Review everything and click Submit manually.`;
+  } else {
+    note =
+      'Opened the page in a new Chrome tab, but no auto-fillable form fields were detected on this view (you may need to log in or click into the form first).';
+  }
+
   const summary = {
     browserMode: session.mode,
     openedUrl: activePage.url(),
     clickedApply,
     hasCaptcha,
     filledFields,
-    note:
-      filledFields.length > 0
-        ? `Filled ${filledFields.length} fields in Chrome. Review everything and click Submit manually.`
-        : 'Opened the page in a new Chrome tab, but no auto-fillable form fields were detected on this view (you may need to log in or click into the form first).',
+    note,
   };
 
   if (interactiveWait) {

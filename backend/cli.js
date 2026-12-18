@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import { getConfig } from './config.js';
 import { runTailorPipeline } from './core/pipeline.js';
+import { crawlAndMatchJobs } from './core/jobCrawler.js';
 import { parseUploadedResume } from './core/resumeParser.js';
 import { ensureDir, loadApplications, loadProfile, readJson, saveApplicationRecord, writeJson } from './core/store.js';
-import { launchAssistedApplication } from './browser/applicator.js';
+import { launchAssistedApplication, launchChromeWithCdp } from './browser/applicator.js';
 
 function parseArgs(argv) {
   const [command = 'help', ...rest] = argv;
@@ -31,12 +31,14 @@ function parseArgs(argv) {
 
 function printHelp() {
   console.log(`
-Job Apply Agent (Local CLI)
+Volatile — Local AI Job Apply Agent (CLI)
 
 Commands:
   init                                  Create .env config file
   import-resume <resume.pdf|docx|txt>   Parse your real resume into data/profile.json
   launch-chrome                         Launch Google Chrome with CDP (port 9222) so the agent opens new tabs in your logged-in Chrome window
+  discover [--type all|private|govt] [--skills "React,Python"] [--qual "B.Tech"] [--exp 2] [--query "engineer"] [--board <url>]
+                                        Crawl private job boards & govt notifications, rank Great/Okay/Bad Fit with apply links
   tailor --jd-url <url> [--apply-url <url>]
                                         Fetch JD, tailor anti-slop resume for YOU, check ATS, generate PDF
   tailor --file <jd.txt> --company <c> --title <t> [--apply-url <url>]
@@ -87,23 +89,15 @@ async function cmdImportResume(flags, positional) {
   console.log(`Saved to ${cfg.profilePath}`);
 }
 
-function cmdLaunchChrome() {
+async function cmdLaunchChrome() {
   const cfg = getConfig();
-  const chromeBin =
-    cfg.browser.executablePath && fs.existsSync(cfg.browser.executablePath)
-      ? cfg.browser.executablePath
-      : '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-  const userDataDir = path.join(cfg.rootDir, '.chrome-cdp-profile');
-  ensureDir(userDataDir);
-
-  const child = spawn(
-    chromeBin,
-    ['--remote-debugging-port=9222', `--user-data-dir=${userDataDir}`, '--no-first-run'],
-    { detached: true, stdio: 'ignore' }
-  );
-  child.unref();
-  console.log('Launched Google Chrome with remote debugging on http://127.0.0.1:9222');
-  console.log('Sign in to Google/LinkedIn once in that Chrome window—all applications will open as new tabs there.');
+  const result = await launchChromeWithCdp(cfg);
+  if (result.alreadyRunning) {
+    console.log(`Google Chrome CDP is already active on ${result.cdpUrl}.`);
+  } else {
+    console.log(`Launched Google Chrome (${result.userDataDir}) with remote debugging on ${result.cdpUrl}`);
+    console.log('Sign in to Google/LinkedIn once in that Chrome window—all applications will open as new tabs there.');
+  }
 }
 
 async function cmdTailor(flags) {
@@ -231,12 +225,43 @@ function printReportSummary(report) {
   console.log(`Markdown Saved: ${report.files.mdPath}`);
 }
 
+async function cmdDiscover(flags) {
+  const mode = String(flags.type || 'all').toLowerCase();
+  const result = await crawlAndMatchJobs({
+    includePrivate: mode === 'all' || mode === 'private',
+    includeGovernment: mode === 'all' || mode === 'government' || mode === 'govt',
+    skills: flags.skills || '',
+    experienceYears: flags.exp ?? '',
+    qualifications: flags.qual || '',
+    targetRoles: flags.role || flags.query || '',
+    location: flags.location || '',
+    query: flags.query || '',
+    boardUrls: flags.board ? [flags.board] : [],
+    minFit: Number(flags['min-fit'] || 0),
+  });
+
+  console.log(`\nCrawled ${result.counts.total} jobs (Great Fit: ${result.counts.greatFit}, Okay Fit: ${result.counts.okayFit}, Bad Fit: ${result.counts.badFit})`);
+  console.log(`Sources: ${result.sources.map((s) => `${s.name}:${s.ok ? s.count : 'err'}`).join(', ')}\n`);
+
+  console.table(
+    result.jobs.slice(0, 25).map((j) => ({
+      Tier: j.fitTier,
+      Fit: `${j.fitScore}% (${j.likelihood})`,
+      Type: j.sourceType === 'government' ? 'GOVT' : 'PRIVATE',
+      Title: j.title.slice(0, 40),
+      Company: (j.company || '').slice(0, 24),
+      ApplyLink: j.applyUrl || j.jdUrl,
+    }))
+  );
+}
+
 async function main() {
   const { command, flags, positional } = parseArgs(process.argv.slice(2));
   try {
     if (command === 'init') await cmdInit();
     else if (command === 'import-resume') await cmdImportResume(flags, positional);
-    else if (command === 'launch-chrome') cmdLaunchChrome();
+    else if (command === 'launch-chrome') await cmdLaunchChrome();
+    else if (command === 'discover') await cmdDiscover(flags);
     else if (command === 'tailor') await cmdTailor(flags);
     else if (command === 'apply') await cmdApply(flags);
     else if (command === 'batch') await cmdBatch(flags);

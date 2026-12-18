@@ -3,11 +3,13 @@
   "version": "1.0.0",
   "description": "Local AI job application agent with ATS keyword optimization, anti-AI-slop resume tailoring, PDF generation, and human-in-the-loop Playwright form filling.",
   "type": "module",
-  "main": "src/cli.js",
+  "main": "backend/cli.js",
   "scripts": {
-    "start": "node src/cli.js",
-    "ui": "node src/server.js",
-    "chrome": "node src/cli.js launch-chrome",
+    "start": "node backend/cli.js",
+    "ui": "node backend/server.js",
+    "backend": "node backend/server.js",
+    "migrate": "node backend/db/migrate.js",
+    "chrome": "node backend/cli.js launch-chrome",
     "test": "node --test test/*.test.js"
   },
   "keywords": [
@@ -23,6 +25,7 @@
     "dotenv": "^16.4.7",
     "mammoth": "^1.13.0",
     "pdf-parse": "^2.4.5",
+    "pg": "^8.23.1",
     "playwright": "^1.51.1"
   }
 }

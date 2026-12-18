@@ -37,6 +37,16 @@ export function saveJobs(jobs) {
   writeJson(cfg.jobsPath, jobs);
 }
 
+export function loadDiscoveredJobs() {
+  const cfg = getConfig();
+  return readJson(cfg.discoveredJobsPath, { updatedAt: null, query: null, sources: [], jobs: [] });
+}
+
+export function saveDiscoveredJobs(payload) {
+  const cfg = getConfig();
+  writeJson(cfg.discoveredJobsPath, payload);
+}
+
 export function loadApplications() {
   const cfg = getConfig();
   return readJson(cfg.applicationsPath, []);

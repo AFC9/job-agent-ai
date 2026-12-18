@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Volatile — AI Career &amp; Govt Job Studio</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect x='4' y='4' width='120' height='120' rx='28' fill='%23050914' stroke='%2338bdf8' stroke-width='4'/%3E%3Cpath d='M26 30L46 30L64 78L54 100L26 30Z' fill='%2338bdf8'/%3E%3Cpath d='M102 30L82 30L54 100L72 100L102 30Z' fill='%23a855f7'/%3E%3Cpath d='M64 26L71 42L62 47L69 62L55 44L63 39L57 26H64Z' fill='%2322c55e'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div id="scrollProgress"></div>
+  <div class="bg-stage">
+    <div class="bg-orb one"></div>
+    <div class="bg-orb two"></div>
+  </div>
+
+  <!-- SPLASH SCREEN -->
+  <div id="splashScreen" role="dialog" aria-label="Startup Splash Screen">
+    <div class="splash-card">
+      <div class="splash-orbit">
+        <div class="splash-ring"></div>
+        <div class="splash-ring inner"></div>
+        <img class="splash-avatar" src="/assets/volatile-logo.jpg" alt="Volatile Logo" onerror="handleBrokenAsset(this)" />
+      </div>
+      <h2 class="splash-title">Volatile</h2>
+      <p class="splash-sub">One-Stop Private &amp; Government Career AI Agent</p>
+      <div class="splash-bar-track"><div id="splashBar" class="splash-bar-fill"></div></div>
+      <div id="splashStep" class="splash-step">Initializing Volatile ATS &amp; job crawler...</div>
+      <button type="button" class="secondary" style="margin-top:14px;min-height:34px;padding:6px 14px;font-size:12px;" onclick="hideSplash()">Enter Volatile</button>
+    </div>
+  </div>
+
+  <!-- STICKY TOPBAR -->
+  <nav class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#top">
+        <div class="brand-icon" style="padding:0;overflow:hidden;border:none;background:transparent;">
+          <svg width="38" height="38" viewBox="0 0 128 128" fill="none" aria-label="Volatile Logo">
+            <defs>
+              <linearGradient id="navBg" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#0b1328"/><stop offset="100%" stop-color="#050914"/></linearGradient>
+              <linearGradient id="navL" x1="22" y1="24" x2="68" y2="104" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#38bdf8"/><stop offset="100%" stop-color="#818cf8"/></linearGradient>
+              <linearGradient id="navR" x1="106" y1="24" x2="58" y2="104" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#22c55e"/><stop offset="55%" stop-color="#38bdf8"/><stop offset="100%" stop-color="#a855f7"/></linearGradient>
+              <linearGradient id="navBd" x1="0" y1="0" x2="128" y2="128" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#38bdf8" stop-opacity="0.75"/><stop offset="100%" stop-color="#a855f7" stop-opacity="0.7"/></linearGradient>
+            </defs>
+            <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#navBg)" stroke="url(#navBd)" stroke-width="4"/>
+            <path d="M26 30L46 30L64 78L54 100L26 30Z" fill="url(#navL)"/>
+            <path d="M102 30L82 30L54 100L72 100L102 30Z" fill="url(#navR)"/>
+            <path d="M64 26L71 42L62 47L69 62L55 44L63 39L57 26H64Z" fill="#f8fafc" opacity="0.95"/>
+          </svg>
+        </div>
+        <div>
+          <h1>Volatile</h1>
+          <span>AI Career Tailor • Govt &amp; Private Crawler • Auto-Fill</span>
+        </div>
+      </a>
+
+      <div class="nav-links">
+        <a class="nav-chip" href="#secResume">1. Resume</a>
+        <a class="nav-chip" href="#secDiscover">2. Crawl Jobs</a>
+        <a class="nav-chip" href="#secTailor">3. Tailor &amp; ATS</a>
+        <a class="nav-chip" href="#secTracker">4. Tracker</a>
+      </div>
+
+      <div class="status-row">
+        <div id="profileBadge" class="pill warn"><span class="dot"></span><span>No resume stored</span></div>
+        <div id="dbBadge" class="pill ok"><span class="dot"></span><span>DB: Ready</span></div>
+        <div id="chromeBadge" class="pill warn"><span class="dot"></span><span>Chrome CDP: Offline</span></div>
+        <div id="llmBadge" class="pill"><span class="dot"></span><span>LLM: ...</span></div>
+        <button id="authBtn" type="button" style="margin:0;min-height:32px;padding:5px 12px;font-size:12px;" onclick="openAuthModal()">Sign In (Gmail / OTP)</button>
+        <button type="button" class="secondary" style="margin:0;min-height:32px;padding:5px 11px;font-size:12px;" onclick="launchChrome()">Launch Chrome</button>
+        <button type="button" class="secondary" style="margin:0;min-height:32px;padding:5px 10px;font-size:12px;" onclick="replaySplash()" title="Replay Splash Screen">Splash</button>
+      </div>
+    </div>
+  </nav>
+
+  <main id="top" class="container">
+    <!-- HERO SECTION -->
+    <section class="hero reveal">
+      <div>
+        <div class="hero-badge">
+          <svg width="16" height="16" viewBox="0 0 128 128" fill="none"><rect x="4" y="4" width="120" height="120" rx="28" fill="#050914" stroke="#38bdf8" stroke-width="6"/><path d="M26 30L46 30L64 78L54 100L26 30Z" fill="#38bdf8"/><path d="M102 30L82 30L54 100L72 100L102 30Z" fill="#a855f7"/></svg>
+          Volatile AI • All Fields • Private Sector + Govt Notifications
+        </div>
+        <h2>Volatile Crawls, Matches &amp; Auto-Fills Every Application.</h2>
+        <p>
+          Upload your resume or enter your skills, experience, and qualifications once. <strong>Volatile</strong> crawls live job boards and Government job notifications, grades every opening as <strong>Great Fit</strong>, <strong>Okay Fit</strong>, or <strong>Bad Fit</strong>, hands you direct apply links, tailors anti-slop PDFs, and fills forms in your Chrome profile.
+        </p>
+        <div class="sticker-strip">
+          <span class="sticker-pill">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            Multi-Source Web Crawler
+          </span>
+          <span class="sticker-pill">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#a855f7" stroke-width="2.2"><path d="M3 21h18M5 21V7l7-4 7 4v14M9 21v-6h6v6"/></svg>
+            Govt &amp; PSU Alerts
+          </span>
+          <span class="sticker-pill">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+            Zero-Slop ATS Guard
+          </span>
+          <span class="sticker-pill">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2.2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+            1-Click Chrome Auto-Fill
+          </span>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <a href="#secDiscover" style="text-decoration:none;"><button type="button" class="good" style="margin-top:0;">Start Crawling Jobs</button></a>
+          <a href="#secResume" style="text-decoration:none;"><button type="button" class="secondary" style="margin-top:0;">Upload Resume</button></a>
+        </div>
+      </div>
+
+      <div class="hero-visual">
+        <div class="hero-img-frame">
+          <img src="/assets/hero-banner.jpg" alt="AI Career Radar and Job Discovery Illustration" onerror="handleBrokenAsset(this)" />
+        </div>
+        <div class="floating-sticker top-left">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M20 6 9 17l-5-5"/></svg>
+          Fit Likelihood Scored
+        </div>
+        <div class="floating-sticker bottom-right">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4"/></svg>
+          Private + Govt Live
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 1: RESUME UPLOAD & DB STORAGE -->
+    <section id="secResume" class="card reveal">
+      <div class="card-header">
+        <div class="card-title-group">
+          <img class="card-sticker-img" src="/assets/resume-sticker.jpg" alt="Resume Sticker" onerror="handleBrokenAsset(this)" />
+          <div>
+            <div class="step-badge">Step 01 • Stored Resume Vault</div>
+            <h2>Your Stored Resume (No Need to Re-Upload)</h2>
+          </div>
+        </div>
+        <span class="tag priv">Saved in DB • Update Anytime</span>
+      </div>
+
+      <div id="storedResumeBanner" class="stored-banner" style="display:none;">
+        <div>
+          <strong style="color:#86efac;">Active Stored Resume:</strong>
+          <span id="storedResumeMeta">-</span>
+        </div>
+        <button type="button" class="secondary" style="margin:0;min-height:32px;padding:4px 10px;font-size:12px;" onclick="toggleResumeVersions()">Version History</button>
+      </div>
+      <div id="resumeVersionsBox" style="display:none;margin-bottom:12px;" class="hint"></div>
+
+      <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
+        <input id="resumeFile" type="file" accept=".pdf,.docx,.txt,.md,.json" style="flex:1 1 260px;max-width:380px;" />
+        <button id="uploadBtn" type="button" style="margin:0;" onclick="uploadResume()">Upload &amp; Store Resume</button>
+        <button type="button" class="secondary" style="margin:0;" onclick="toggleProfileEditor()">View / Edit Parsed Profile</button>
+      </div>
+
+      <div id="uploadLoader" class="loader-box">
+        <div class="orbit-loader"></div>
+        <div>
+          <strong style="font-size:13px;">Extracting skills, experience &amp; qualifications...</strong>
+          <div class="hint" style="margin-top:2px;">Parsing document structure locally without fabricating any facts.</div>
+        </div>
+      </div>
+
+      <div id="uploadMsg" class="hint">Upload your generic PDF, DOCX, TXT, or Markdown resume—or skip uploading and enter your skills, experience, and qualifications directly in Step 02 to search jobs.</div>
+      <div id="profileEditorBox" style="display:none;margin-top:12px;">
+        <textarea id="profileJsonText" style="min-height:220px;font-family:monospace;font-size:12px;"></textarea>
+        <button type="button" class="secondary" onclick="saveProfileJson()">Save Edited Profile</button>
+      </div>
+    </section>
+
+    <!-- SECTION 2: ONE-STOP CRAWLER -->
+    <section id="secDiscover" class="card reveal">
+      <div class="card-header">
+        <div class="card-title-group">
+          <img class="card-sticker-img" src="/assets/govt-sticker.jpg" alt="Career & Govt Jobs Sticker" onerror="handleBrokenAsset(this)" />
+          <div>
+            <div class="step-badge">Step 02 • Internet + Govt Crawler</div>
+            <h2>Discover Matching Private &amp; Government Jobs (All Fields)</h2>
+          </div>
+        </div>
+        <span class="tag govt">Live Multi-Source Match</span>
+      </div>
+
+      <div class="hint" style="margin-top:0;">
+        Crawls live private job boards and Government job notifications tailored to your resume or manual skills, experience, and studies—then classifies every job as <strong>Great Fit</strong>, <strong>Okay Fit</strong>, or <strong>Bad Fit</strong> with direct application links.
+      </div>
+
+      <div class="grid-2" style="margin-top:8px;">
+        <div>
+          <label>Skills (auto-filled from resume, or enter any field's skills)</label>
+          <input id="dSkills" placeholder="e.g. React, Node.js, Accounting, Tally, Python, Nursing, Digital Marketing" />
+        </div>
+        <div>
+          <label>Studies / Qualifications (used for Govt &amp; Degree eligibility)</label>
+          <input id="dQuals" placeholder="e.g. B.Tech Electronics, Any Graduate, 12th Pass, MBA Finance, B.Com" />
+        </div>
+      </div>
+
+      <div class="grid-4">
+        <div>
+          <label>Target Fields / Roles</label>
+          <input id="dRoles" placeholder="e.g. Full Stack Developer, PSU Engineer" />
+        </div>
+        <div>
+          <label>Years of Experience</label>
+          <input id="dExpYears" type="number" min="0" step="0.5" placeholder="e.g. 2" />
+        </div>
+        <div>
+          <label>Preferred Location</label>
+          <input id="dLocation" placeholder="e.g. India, Remote, Bangalore" />
+        </div>
+        <div>
+          <label>Sources to Crawl</label>
+          <select id="dMode">
+            <option value="all">All (Private + Govt Notifications)</option>
+            <option value="private">Private Sector Jobs Only</option>
+            <option value="government">Government Notifications Only</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="grid-2-1">
+        <div>
+          <label>Extra Company Career / ATS Boards (optional: Greenhouse, Lever, Ashby, or career URLs)</label>
+          <input id="dBoards" placeholder="https://boards.greenhouse.io/stripe, https://jobs.lever.co/figma" />
+        </div>
+        <div>
+          <label>Extra Experience Summary (optional)</label>
+          <input id="dExpSummary" placeholder="e.g. 2 yrs building React Native &amp; Node.js APIs" />
+        </div>
+      </div>
+
+      <div>
+        <label>All Custom Career &amp; Job Preferences (saved in DB — work mode, salary/CTC, shifts, industries, dealbreakers)</label>
+        <textarea id="prefFreeform" style="min-height:82px;" placeholder="e.g. Remote or Bangalore hybrid, min 12 LPA, prefer React/Node product startups or Central PSU engineering exams, no night shifts, avoid PHP"></textarea>
+      </div>
+
+      <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:4px;">
+        <button id="crawlBtn" type="button" class="good" onclick="crawlJobs()">Crawl Jobs &amp; Govt Notifications</button>
+        <button id="savePrefsBtn" type="button" class="secondary" onclick="savePreferences()">Save Preferences</button>
+        <span id="crawlMsg" class="hint" style="margin-top:10px;"></span>
+      </div>
+
+      <div id="crawlLoader" class="loader-box">
+        <div class="radar-loader"></div>
+        <div>
+          <strong style="font-size:13px;">Scanning live job boards &amp; Government portals...</strong>
+          <div class="loader-steps">
+            <span class="loader-step-pill live">Remotive &amp; Arbeitnow</span>
+            <span class="loader-step-pill live">Jobicy, Himalayas &amp; RemoteOK</span>
+            <span class="loader-step-pill live">IndGovtJobs, FreeJobAlert &amp; SarkariResult</span>
+            <span class="loader-step-pill live">Fit &amp; Qualification Scoring</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="discoverStats" class="metrics" style="display:none;"></div>
+      <div id="discoverFilters" class="filter-bar" style="display:none;">
+        <button type="button" class="filter-btn active" onclick="setTierFilter('all', this)">All Fits</button>
+        <button type="button" class="filter-btn" onclick="setTierFilter('Great Fit', this)">Great Fit</button>
+        <button type="button" class="filter-btn" onclick="setTierFilter('Okay Fit', this)">Okay Fit</button>
+        <button type="button" class="filter-btn" onclick="setTierFilter('Bad Fit', this)">Bad Fit</button>
+        <button type="button" class="filter-btn" onclick="setSectorFilter('all', this)">All Sectors</button>
+        <button type="button" class="filter-btn" onclick="setSectorFilter('private', this)">Private Only</button>
+        <button type="button" class="filter-btn" onclick="setSectorFilter('government', this)">Govt Only</button>
+        <input id="dFilterText" placeholder="Filter results by title, company, skill..." oninput="renderDiscoveredJobs()" style="max-width:260px;padding:7px 11px;font-size:12px;" />
+      </div>
+      <div id="discoverList" class="discover-list"></div>
+    </section>
+
+    <!-- SECTION 3 & 4: TAILOR + REPORT -->
+    <div id="secTailor" class="grid">
+      <section class="card reveal">
+        <div class="card-header">
+          <div class="card-title-group">
+            <div class="brand-icon" style="width:44px;height:44px;">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2.1"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            </div>
+            <div>
+              <div class="step-badge">Step 03 • Resume Tailoring</div>
+              <h2>Job &amp; Application Links</h2>
+            </div>
+          </div>
+        </div>
+
+        <label>Job Description (JD) Link</label>
+        <input id="jdUrl" placeholder="https://company.com/careers/role-123" />
+        <div class="hint">Used to read the JD. If Application Form URL below is blank, the agent scans this page for the Apply button and clicks it.</div>
+
+        <label>Application Form URL (optional — use if form link is different from JD link)</label>
+        <input id="applyUrl" placeholder="https://boards.greenhouse.io/company/jobs/123#app" />
+
+        <div class="grid-2">
+          <div>
+            <label>Company (optional)</label>
+            <input id="company" placeholder="Acme Corp" />
+          </div>
+          <div>
+            <label>Role Title (optional)</label>
+            <input id="title" placeholder="Full Stack Engineer" />
+          </div>
+        </div>
+
+        <label>Job Description Text (optional if JD link loads, or paste directly)</label>
+        <textarea id="jdText" placeholder="Paste the job description here if the site blocks scraping..."></textarea>
+
+        <div style="display:flex;gap:10px;flex-wrap:wrap;">
+          <button id="tailorBtn" onclick="tailorJob(false)">Tailor Resume Only</button>
+          <button id="tailorApplyBtn" class="good" onclick="tailorJob(true)">Tailor &amp; Auto-Apply in New Chrome Tab</button>
+        </div>
+
+        <div id="tailorLoader" class="loader-box">
+          <div class="orbit-loader"></div>
+          <div>
+            <strong style="font-size:13px;">Running ATS + Anti-AI-Slop Pipeline...</strong>
+            <div class="loader-steps">
+              <span class="loader-step-pill live">1. Analyze JD</span>
+              <span class="loader-step-pill live">2. Anti-Slop Rewrite</span>
+              <span class="loader-step-pill live">3. Build ATS PDF</span>
+            </div>
+          </div>
+        </div>
+        <div id="tailorMsg" class="hint"></div>
+      </section>
+
+      <section id="secReport" class="card reveal">
+        <div class="card-header">
+          <div class="card-title-group">
+            <div class="brand-icon" style="width:44px;height:44px;border-color:rgba(34,197,94,0.35);">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2.1"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+            </div>
+            <div>
+              <div class="step-badge">Step 04 • Quality &amp; Launch</div>
+              <h2>ATS &amp; Anti-AI-Slop Report</h2>
+            </div>
+          </div>
+        </div>
+
+        <div id="reportEmpty" class="hint" style="font-size:13.5px;padding:18px;border:1px dashed var(--border);border-radius:12px;">
+          Upload your resume or pick a crawled job in Step 02, then click <strong>Tailor Resume</strong> or <strong>Tailor &amp; Auto-Apply</strong>.
+        </div>
+
+        <div id="reportBox" style="display:none;">
+          <div class="metrics">
+            <div class="metric"><span>Candidate</span><strong id="candName" style="font-size:15px;">-</strong></div>
+            <div class="metric"><span>ATS Score</span><strong id="atsScore" style="color:var(--accent)">-</strong></div>
+            <div class="metric"><span>Profile Fit</span><strong id="fitScore" style="color:var(--good)">-</strong></div>
+            <div class="metric"><span>Slop Score (0=best)</span><strong id="slopScore">-</strong></div>
+          </div>
+          <div style="font-size:13px;margin-bottom:10px;"><strong>Matched ATS Keywords:</strong><div id="matchedTags"></div></div>
+          <div style="font-size:13px;margin-bottom:10px;"><strong>True Profile Gaps (not fabricated):</strong><div id="gapTags"></div></div>
+          <div style="font-size:13px;margin-bottom:10px;"><strong>Anti-Slop Findings:</strong><div id="slopFindings" style="color:var(--muted);margin-top:4px;"></div></div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;">
+            <a id="pdfLink" href="#" target="_blank" style="text-decoration:none;"><button type="button" class="secondary">Open Tailored PDF</button></a>
+            <button id="applyBtn" type="button" class="good" onclick="openAndFill()">Open New Chrome Tab &amp; Auto-Fill</button>
+          </div>
+          <div id="applyLoader" class="loader-box">
+            <div class="orbit-loader"></div>
+            <div>
+              <strong style="font-size:13px;">Opening Chrome tab &amp; filling application fields...</strong>
+              <div class="hint" style="margin-top:2px;">Attaching to your Chrome profile and uploading resume if supported.</div>
+            </div>
+          </div>
+          <div id="applyMsg" class="hint"></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- PREVIEW -->
+    <section class="card reveal" id="previewCard" style="display:none;">
+      <div class="card-header">
+        <div class="card-title-group">
+          <div>
+            <div class="step-badge">Tailored Output</div>
+            <h2>Tailored Resume Preview (Summary, Cover Note &amp; Bullets)</h2>
+          </div>
+        </div>
+      </div>
+      <pre id="resumePreview"></pre>
+    </section>
+
+    <!-- APPLICATION TRACKER -->
+    <section id="secTracker" class="card reveal">
+      <div class="card-header">
+        <div class="card-title-group">
+          <div class="brand-icon" style="width:42px;height:42px;border-color:rgba(168,85,247,0.35);">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#c084fc" stroke-width="2.1"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+          </div>
+          <div>
+            <div class="step-badge">Step 05 • Pipeline History</div>
+            <h2>Application Tracker</h2>
+          </div>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Company</th><th>Role</th><th>ATS</th><th>Fit</th><th>Slop</th><th>Status</th><th>Actions</th></tr>
+          </thead>
+          <tbody id="appsBody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast"></div>
+
+  <!-- AUTH MODAL (GMAIL + MOBILE OTP) -->
+  <div id="authModal" class="modal-backdrop" role="dialog" aria-label="Sign in to Volatile">
+    <div class="modal-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <h3 style="margin:0;font-size:18px;">Sign In to Volatile</h3>
+        <button type="button" class="secondary" style="margin:0;min-height:30px;padding:4px 10px;" onclick="closeAuthModal()">Close</button>
+      </div>
+      <div class="hint">Store your resume, preferences, and application history securely under your account.</div>
+
+      <div id="signedInBox" style="display:none;margin-top:14px;">
+        <div class="stored-banner" style="margin-bottom:10px;">
+          <div>
+            <strong>Signed in as:</strong>
+            <div id="signedInIdentity" style="color:#86efac;margin-top:2px;">-</div>
+          </div>
+        </div>
+        <button type="button" class="secondary" style="width:100%;" onclick="logoutUser()">Sign Out</button>
+      </div>
+
+      <div id="authFormsBox">
+        <div class="tab-row">
+          <button type="button" class="tab-btn active" onclick="switchAuthTab('gmail', this)">Gmail / Email OTP</button>
+          <button type="button" class="tab-btn" onclick="switchAuthTab('mobile', this)">Mobile Number + OTP</button>
+        </div>
+
+        <div id="authTabGmail">
+          <div id="googleOAuthWrap" style="margin-bottom:10px;">
+            <a href="/api/auth/google/start" style="text-decoration:none;"><button type="button" class="secondary" style="width:100%;margin-top:0;">Continue with Google OAuth</button></a>
+          </div>
+          <label>Gmail Address</label>
+          <input id="authEmail" type="email" placeholder="you@gmail.com" />
+          <label>Your Name (optional)</label>
+          <input id="authEmailName" placeholder="Ashish Mane" />
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" onclick="requestAuthOtp('email')">Send Email OTP</button>
+          </div>
+          <div id="emailOtpVerifyWrap" style="display:none;margin-top:8px;">
+            <label>Enter 6-Digit OTP</label>
+            <input id="authEmailOtp" placeholder="123456" maxlength="6" />
+            <button type="button" class="good" onclick="verifyAuthOtp('email')">Verify OTP &amp; Sign In</button>
+          </div>
+        </div>
+
+        <div id="authTabMobile" style="display:none;">
+          <label>Mobile Number (10 digits or +CountryCode)</label>
+          <input id="authPhone" type="tel" placeholder="+919876543210" />
+          <label>Your Name (optional)</label>
+          <input id="authPhoneName" placeholder="Ashish Mane" />
+          <button type="button" onclick="requestAuthOtp('sms')">Send SMS OTP</button>
+          <div id="smsOtpVerifyWrap" style="display:none;margin-top:8px;">
+            <label>Enter 6-Digit SMS OTP</label>
+            <input id="authPhoneOtp" placeholder="123456" maxlength="6" />
+            <button type="button" class="good" onclick="verifyAuthOtp('sms')">Verify OTP &amp; Sign In</button>
+          </div>
+        </div>
+        <div id="authMsg" class="hint" style="margin-top:10px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

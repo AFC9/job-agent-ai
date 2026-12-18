@@ -26,11 +26,12 @@ export async function runTailorPipeline({
   company = '',
   title = '',
   profilePath = null,
+  profileOverride = null,
   llmOverrides = {},
   allowFallback = true,
 }) {
   const cfg = getConfig();
-  const profile = loadProfile(profilePath);
+  const profile = profileOverride || loadProfile(profilePath);
   const llm = new LlmClient(llmOverrides);
 
   const effectiveJdUrl = jdUrl || url;

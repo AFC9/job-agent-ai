@@ -1,44 +1,35 @@
-# Volatile — Local AI Job Apply Agent
+# Volatile — Local AI Job Discovery & Resume Tailor Agent
 
-A 100% locally run AI career agent (**Volatile**) that crawls live private job boards and Government job notifications across all fields, scores openings against your uploaded resume or entered skills/qualifications, tailors ATS-optimized resumes without inventing fake experience, strips out "AI slop" phrasing via an automated critique loop, generates an ATS-parseable PDF, and opens a **new tab in your Chrome window** to scan for the Apply button and pre-fill applications for your final review.
+A 100% locally run AI career agent (**Volatile**) that crawls live private job boards and Government job notifications across all fields, filters out incompatible country/location and off-field listings, strictly enforces years of experience and qualifications, ranks openings as **Great Fit**, **Okay Fit**, or **Bad Fit** with direct application links, tailors ATS-optimized anti-slop resumes, and generates ATS-parseable PDFs backed by PostgreSQL (with embedded SQLite fallback) and Gmail/Mobile OTP authentication.
 
 ## Project Structure
-- `backend/` — Node.js HTTP API server (`server.js`), CLI (`cli.js`), config (`config.js`), core matching/crawling/tailoring/PDF engines (`core/`), LLM client (`llm/`), and Chrome Playwright automation (`browser/`).
+- `backend/` — Node.js HTTP API server (`server.js`), CLI (`cli.js`), config (`config.js`), PostgreSQL/SQLite migrations (`db/`), Gmail/Mobile OTP auth (`auth/`), core matching/crawling/tailoring/PDF engines (`core/`), and LLM client (`llm/`).
 - `frontend/` — Static web UI (`index.html`, `styles.css`, `app.js`, and `assets/`).
-- `data/` & `output/` — Local profile, discovered jobs, application history, and generated PDFs.
+- `data/` & `output/` — Local database/profile, discovered jobs, application history, and generated PDFs.
 
 ## Setup & How to Run Locally
 
-### 1. Start the Backend & Web Dashboard
+### 1. Run Database Migrations & Start the Web Dashboard
 ```zsh
+npm run migrate
 npm run ui
 ```
 Then open `http://127.0.0.1:3456` in your browser.
 
-### 2. Upload Your Generic Resume (First Step)
-- In Section **1. Your Generic Resume**, upload your `.pdf`, `.docx`, `.txt`, or `.md` resume.
-- Or from the CLI:
-```zsh
-npm start -- import-resume /path/to/your-resume.pdf
-```
-- You can click **View / Edit Parsed Profile** in the UI to inspect or edit [profile.json](file:///Users/ashishmane/.gemini/antigravity/scratch/job-apply-agent/data/profile.json).
+### 2. Sign In, Store Resume & Save Preferences
+- Sign in via **Gmail (OAuth or Email OTP)** or **Mobile Number + SMS OTP** to persist your profile across sessions.
+- Upload your `.pdf`, `.docx`, `.txt`, or `.md` resume once—it stays stored in the database (update anytime with **Update Stored Resume**).
+- Add all your custom job preferences (location, remote/hybrid, salary/CTC, excluded terms) in Step **2** and click **Save Preferences**.
 
-### 3. Keep Your Google / LinkedIn Logins (New Tab in Same Chrome Window)
-- Click **Launch Chrome (Keep Logins)** in the top-right of the Web UI (or run `npm run chrome`).
-- Sign into Google / LinkedIn once in that Chrome window.
-- Every time you click **Tailor & Auto-Apply in New Chrome Tab**, the agent attaches to that Chrome window over CDP (`http://127.0.0.1:9222`) and opens a **new tab**—so you stay logged in.
-
-### 4. Tailor & Auto-Apply (Separate JD & Application Links)
-- **Job Description (JD) Link**: Reads the JD. If **Application Form URL** is left blank, the agent opens the JD link in a new Chrome tab, scans for the **Apply** / **Apply Now** button, clicks it (handling new tabs or inline forms), and starts filling fields across the page and iframes.
-- **Application Form URL (optional)**: Use this when the job posting and the application form are two different links.
-- Configure your LLM in [.env](file:///Users/ashishmane/.gemini/antigravity/scratch/job-apply-agent/.env) (`ollama` for 100% local, `gemini`, or `openai`).
+### 3. Crawl Private Jobs & Government Notifications
+- Click **Crawl Jobs & Govt Notifications** to search live private job boards and Government notifications filtered to your country, field, experience years, and studies.
+- Use **Open Application Link** to apply directly on the official portal, or **Tailor Resume** to generate a tailored anti-slop PDF.
 
 ### CLI Usage
 ```zsh
+npm run migrate
 npm start -- import-resume /path/to/your-resume.pdf
-npm start -- discover --type all --skills "React,Node.js" --qual "B.Tech Electronics" --exp 2
-npm run chrome
+npm start -- discover --type all --skills "React,Node.js" --qual "B.Tech Electronics" --exp 1 --location "India"
 npm start -- tailor --jd-url "https://company.com/careers/role" --apply-url "https://boards.greenhouse.io/company/jobs/123"
-npm start -- apply --jd-url "https://company.com/careers/role"
 npm start -- status
 ```

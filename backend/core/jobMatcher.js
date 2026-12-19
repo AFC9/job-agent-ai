@@ -5,6 +5,7 @@
  */
 
 import { analyzeAtsMatch, flattenProfileText, normalizeTerm } from './ats.js';
+import { buildCandidateRagVectorIndex, scoreJobRagSimilarity } from './rag.js';
 
 const STOPWORDS = new Set([
   'a', 'an', 'the', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of', 'with', 'by', 'from', 'as',
@@ -21,7 +22,147 @@ const STOPWORDS = new Set([
   'using', 'strong', 'good', 'great', 'ability', 'knowledge', 'understanding', 'please', 'note', 'new',
   'day', 'days', 'month', 'months', 'date', 'last', 'online', 'post', 'posts', 'vacancies', 'vacancy',
   'recruitment', 'notification', 'official', 'website', 'details', 'check', 'read', 'below', 'link',
+  'design', 'system', 'systems', 'product', 'products', 'digital', 'creative', 'web', 'app', 'apps',
+  'mobile', 'visual', 'media', 'content', 'client', 'clients', 'project', 'projects', 'build', 'create',
+  'develop', 'development', 'strategy', 'solutions', 'solution', 'service', 'services', 'management',
+  'manager', 'lead', 'senior', 'junior', 'staff', 'associate', 'specialist', 'engineer', 'developer',
 ]);
+
+const FIELD_TAXONOMY = [
+  {
+    id: 'software_engineering',
+    label: 'Software & Web/Mobile Engineering',
+    titlePatterns: [
+      /\b(?:software|full[- ]?stack|front[- ]?end|back[- ]?end|web|mobile|ios|android|react|node|devops|sre|platform|cloud|qa|automation|sde|programmer|coder)\b/i,
+    ],
+    skillPatterns: [
+      /\b(?:javascript|typescript|react|react native|next\.?js|node\.?js|express|mern|mean|python|java|golang|docker|kubernetes|postgresql|mongodb|redis|graphql|rest api|git|ci\/cd|microservices)\b/i,
+    ],
+    inferredRoles: ['Software Developer', 'Full Stack Developer', 'Frontend Developer', 'Backend Developer'],
+  },
+  {
+    id: 'data_ai',
+    label: 'Data Science & AI/ML',
+    titlePatterns: [/\b(?:data scientist|data analyst|machine learning|ml engineer|ai engineer|data engineer|business intelligence|bi analyst|analytics)\b/i],
+    skillPatterns: [/\b(?:pandas|numpy|scikit|tensorflow|pytorch|spark|tableau|power bi|airflow|snowflake|dbt|llm|nlp|computer vision)\b/i],
+    inferredRoles: ['Data Analyst', 'Data Scientist', 'ML Engineer'],
+  },
+  {
+    id: 'graphic_creative_design',
+    label: 'Graphic & Creative Design',
+    titlePatterns: [/\b(?:graphic design(?:er)?|visual design(?:er)?|brand design(?:er)?|illustrator|video editor|motion design(?:er)?|animator|art director|3d artist|multimedia)\b/i],
+    skillPatterns: [/\b(?:photoshop|adobe illustrator|indesign|after effects|premiere pro|coreldraw|canva|typography|print design|brand identity|motion graphics)\b/i],
+    inferredRoles: ['Graphic Designer', 'Visual Designer'],
+  },
+  {
+    id: 'product_uiux',
+    label: 'UI/UX & Product Design',
+    titlePatterns: [/\b(?:ui\/ux|ux design(?:er)?|ui design(?:er)?|product design(?:er)?|ux researcher|product manager)\b/i],
+    skillPatterns: [/\b(?:figma|sketch|wireframing|prototyping|user research|usability testing|design systems|adobe xd)\b/i],
+    inferredRoles: ['UI/UX Designer', 'Product Designer'],
+  },
+  {
+    id: 'marketing_content',
+    label: 'Marketing, Writing & Content',
+    titlePatterns: [/\b(?:marketing|seo|sem|(?:content|copy|technical|freelance)?\s*writer|copywriter|editor|journalist|social media|growth marketer|brand manager|email marketing|communications|interpreter|translator)\b/i],
+    skillPatterns: [/\b(?:google ads|meta ads|facebook ads|hubspot|mailchimp|semrush|ahrefs|copywriting|content strategy|seo|translation|editing)\b/i],
+    inferredRoles: ['Digital Marketer', 'Content Writer'],
+  },
+  {
+    id: 'sales_bd',
+    label: 'Sales & Business Development',
+    titlePatterns: [/\b(?:sales|account executive|business development|bdr|sdr|relationship manager|inside sales|revenue)\b/i],
+    skillPatterns: [/\b(?:salesforce|cold calling|lead generation|pipeline management|quota|b2b sales|account management)\b/i],
+    inferredRoles: ['Sales Executive', 'Business Development'],
+  },
+  {
+    id: 'finance_accounting',
+    label: 'Finance & Accounting',
+    titlePatterns: [/\b(?:accountant|chartered accountant|auditor|tax|financial analyst|finance|bookkeeper|accounts officer)\b/i],
+    skillPatterns: [/\b(?:tally|gst|gaap|ifrs|auditing|taxation|bookkeeping|balance sheet|quickbooks|sap fico)\b/i],
+    inferredRoles: ['Accountant', 'Financial Analyst'],
+  },
+  {
+    id: 'hr_recruiting',
+    label: 'HR & Talent Acquisition',
+    titlePatterns: [/\b(?:recruiter|talent acquisition|human resources|\bhr\b|people operations|hrbp)\b/i],
+    skillPatterns: [/\b(?:talent sourcing|payroll|employee relations|onboarding|hris|workday hcm)\b/i],
+    inferredRoles: ['Recruiter', 'HR Executive'],
+  },
+  {
+    id: 'healthcare_medical',
+    label: 'Healthcare & Medical',
+    titlePatterns: [/\b(?:doctor|physician|nurse|staff nurse|pharmacist|medical officer|dentist|physiotherapist|clinical)\b/i],
+    skillPatterns: [/\b(?:mbbs|nursing|patient care|pharmacology|icu|clinical trials|bds|b\.?pharm)\b/i],
+    inferredRoles: ['Medical Officer', 'Healthcare Specialist'],
+  },
+  {
+    id: 'core_engineering',
+    label: 'Electronics / Electrical / Mechanical / Civil Engineering',
+    titlePatterns: [/\b(?:electronics|electrical|mechanical|civil|embedded|vlsi|firmware|hardware|instrumentation|telecom|junior engineer)\b/i],
+    skillPatterns: [/\b(?:autocad|solidworks|matlab|pcb|vhdl|verilog|plc|scada|embedded c|microcontroller|circuit|ece|electronics)\b/i],
+    inferredRoles: ['Electronics Engineer', 'Embedded Engineer'],
+  },
+  {
+    id: 'teaching_education',
+    label: 'Teaching & Education',
+    titlePatterns: [/\b(?:teacher|professor|lecturer|assistant professor|tutor|instructor|faculty|pgt|tgt|prt)\b/i],
+    skillPatterns: [/\b(?:curriculum|pedagogy|ctet|b\.?ed|lesson planning|classroom)\b/i],
+    inferredRoles: ['Teacher', 'Lecturer'],
+  },
+  {
+    id: 'legal',
+    label: 'Legal & Compliance',
+    titlePatterns: [/\b(?:lawyer|advocate|legal counsel|paralegal|law officer|compliance officer)\b/i],
+    skillPatterns: [/\b(?:llb|litigation|contract drafting|corporate law|arbitration)\b/i],
+    inferredRoles: ['Legal Counsel', 'Law Officer'],
+  },
+  {
+    id: 'operations_support',
+    label: 'Customer Support & Operations',
+    titlePatterns: [/\b(?:customer support|customer success|technical support|operations|supply chain|logistics|procurement|clerk|assistant)\b/i],
+    skillPatterns: [/\b(?:zendesk|intercom|inventory|supply chain|logistics|procurement|sla)\b/i],
+    inferredRoles: ['Operations Executive', 'Customer Support'],
+  },
+];
+
+const COUNTRY_PROFILES = [
+  {
+    id: 'india',
+    label: 'India',
+    patterns: [/\bindia\b/i, /\bmumbai\b/i, /\bbangalore\b/i, /\bbengaluru\b/i, /\bpune\b/i, /\bdelhi\b/i, /\bhyderabad\b/i, /\bchennai\b/i, /\bkolkata\b/i, /\bnoida\b/i, /\bgurgaon\b/i, /\bgurugram\b/i, /\bahmedabad\b/i, /\+91\b/, /\blpa\b/i, /\binr\b/i],
+  },
+  {
+    id: 'usa',
+    label: 'United States',
+    patterns: [/\busa\b/i, /\bu\.s\.a?\b/i, /\bunited states\b/i, /\bsan francisco\b/i, /\bnew york\b/i, /\baustin, tx\b/i, /\bseattle, wa\b/i],
+  },
+  {
+    id: 'uk',
+    label: 'United Kingdom',
+    patterns: [/\bunited kingdom\b/i, /\blondon\b/i, /\bmanchester\b/i, /\buk\b/i],
+  },
+  {
+    id: 'canada',
+    label: 'Canada',
+    patterns: [/\bcanada\b/i, /\btoronto\b/i, /\bvancouver\b/i, /\bmontreal\b/i],
+  },
+  {
+    id: 'germany',
+    label: 'Germany',
+    patterns: [/\bgermany\b/i, /\bberlin\b/i, /\bmunich\b/i, /\bhamburg\b/i],
+  },
+];
+
+const FOREIGN_REGION_TOKENS = [
+  { id: 'usa', label: 'USA / North America', patterns: [/\busa\b/i, /\bu\.s\.\b/i, /\bunited states\b/i, /\bnorth america\b/i, /\bamericas\b/i, /\bus only\b/i, /\bus timezones?\b/i] },
+  { id: 'uk', label: 'UK', patterns: [/\buk\b/i, /\bunited kingdom\b/i, /\blondon\b/i] },
+  { id: 'europe', label: 'Europe / EMEA', patterns: [/\beurope\b/i, /\bemea\b/i, /\beu only\b/i, /\beea\b/i, /\bgermany\b/i, /\bberlin\b/i, /\bmunich\b/i, /\bpoland\b/i, /\baustria\b/i, /\bspain\b/i, /\bportugal\b/i, /\bfrance\b/i, /\bnetherlands\b/i, /\bitaly\b/i] },
+  { id: 'canada', label: 'Canada', patterns: [/\bcanada\b/i, /\btoronto\b/i, /\bvancouver\b/i] },
+  { id: 'latam', label: 'LATAM', patterns: [/\blatam\b/i, /\bbrazil\b/i, /\bmexico\b/i, /\bargentina\b/i, /\bcolombia\b/i] },
+  { id: 'philippines', label: 'Philippines', patterns: [/\bphilippines\b/i] },
+  { id: 'australia', label: 'Australia / NZ', patterns: [/\baustralia\b/i, /\bnew zealand\b/i, /\bsydney\b/i, /\bmelbourne\b/i] },
+];
 
 /**
  * Qualification hierarchy & canonical tags so govt notifications and regulated jobs
@@ -112,21 +253,37 @@ export function extractQualifications(text) {
 
 export function extractExperienceRange(text) {
   const str = String(text || '');
-  if (/\bfresher\b|\bentry[- ]level\b|\b0\s*(?:to|-|–)\s*[12]\s*years?\b/i.test(str)) {
-    const range = str.match(/\b(\d{1,2})\s*(?:to|-|–)\s*(\d{1,2})\s*\+?\s*years?\b/i);
+  const yrUnit = '(?:years?|yrs?)';
+  const fresherRe = new RegExp(`\\bfresher\\b|\\bentry[- ]level\\b|\\b0\\s*(?:to|-|–)\\s*[12]\\s*${yrUnit}\\b`, 'i');
+  if (fresherRe.test(str)) {
+    const range = str.match(new RegExp(`\\b(\\d{1,2})\\s*(?:to|-|–)\\s*(\\d{1,2})\\s*\\+?\\s*${yrUnit}\\b`, 'i'));
     if (range) return { min: Number(range[1]), max: Number(range[2]), label: `${range[1]}-${range[2]} yrs` };
     return { min: 0, max: 1, label: 'Fresher / 0-1 yrs' };
   }
-  const rangeMatch = str.match(/\b(\d{1,2})\s*(?:to|-|–)\s*(\d{1,2})\s*\+?\s*years?(?:\s+of\s+(?:relevant\s+)?experience)?\b/i);
+  const rangeMatch = str.match(
+    new RegExp(`\\b(\\d{1,2})\\s*(?:to|-|–)\\s*(\\d{1,2})\\s*\\+?\\s*${yrUnit}(?:\\s+of\\s+(?:relevant|hands-on|industry|work|professional)?\\s*experience)?\\b`, 'i')
+  );
   if (rangeMatch) {
     return { min: Number(rangeMatch[1]), max: Number(rangeMatch[2]), label: `${rangeMatch[1]}-${rangeMatch[2]} yrs` };
   }
-  const minMatch = str.match(/\b(\d{1,2})\s*\+\s*years?\b|\bat\s*least\s+(\d{1,2})\s+years?\b|\bminimum\s+(\d{1,2})\s+years?\b/i);
+  const expPrefixMatch = str.match(
+    new RegExp(`\\bexperience(?:\\s+required)?\\s*[:\\-–]\\s*(\\d{1,2})(?:\\s*(?:to|-|–)\\s*(\\d{1,2}))?\\s*\\+?\\s*${yrUnit}\\b`, 'i')
+  );
+  if (expPrefixMatch) {
+    const min = Number(expPrefixMatch[1]);
+    const max = expPrefixMatch[2] ? Number(expPrefixMatch[2]) : null;
+    return { min, max, label: max ? `${min}-${max} yrs` : `${min}+ yrs` };
+  }
+  const minMatch = str.match(
+    new RegExp(`\\b(\\d{1,2})\\s*\\+\\s*${yrUnit}\\b|\\b(?:at\\s*least|minimum|min\\.?)\\s+(\\d{1,2})\\s*\\+?\\s*${yrUnit}\\b`, 'i')
+  );
   if (minMatch) {
-    const min = Number(minMatch[1] || minMatch[2] || minMatch[3]);
+    const min = Number(minMatch[1] || minMatch[2]);
     return { min, max: null, label: `${min}+ yrs` };
   }
-  const plainMatch = str.match(/\b(\d{1,2})\s+years?\s+(?:of\s+)?experience\b/i);
+  const plainMatch = str.match(
+    new RegExp(`\\b(\\d{1,2})\\s+${yrUnit}\\s+(?:of\\s+)?(?:relevant|hands-on|industry|work|professional|development|engineering)?\\s*experience\\b`, 'i')
+  );
   if (plainMatch) {
     const min = Number(plainMatch[1]);
     return { min, max: null, label: `${min}+ yrs` };
@@ -134,23 +291,229 @@ export function extractExperienceRange(text) {
   return null;
 }
 
+const MONTH_MAP = {
+  jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
+  jul: 6, aug: 7, sep: 8, sept: 8, oct: 9, nov: 10, dec: 11,
+};
+
+function parseMonthYear(raw, isEnd = false) {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  if (isEnd && /present|current|now|till date/i.test(s)) {
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() };
+  }
+  const yearMatch = s.match(/\b(19|20)\d{2}\b/);
+  if (!yearMatch) return null;
+  const year = Number(yearMatch[0]);
+  const monMatch = s.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\b/i);
+  const month = monMatch ? MONTH_MAP[monMatch[1].toLowerCase().slice(0, 4)] ?? MONTH_MAP[monMatch[1].toLowerCase().slice(0, 3)] ?? 0 : (isEnd ? 11 : 0);
+  return { year, month };
+}
+
 function estimateYearsFromProfile(profile) {
   let totalMonths = 0;
   for (const exp of profile?.experience || []) {
-    const startYear = String(exp.startDate || '').match(/\b(19|20)\d{2}\b/)?.[0];
-    if (!startYear) continue;
-    const endRaw = String(exp.endDate || '');
-    const endYear = /present|current|now/i.test(endRaw)
-      ? new Date().getFullYear()
-      : Number(endRaw.match(/\b(19|20)\d{2}\b/)?.[0] || startYear);
-    const diff = Math.max(0, endYear - Number(startYear));
-    totalMonths += Math.max(6, diff * 12);
+    const start = parseMonthYear(exp.startDate, false);
+    if (!start) continue;
+    const end = parseMonthYear(exp.endDate, true) || start;
+    const months = Math.max(3, (end.year - start.year) * 12 + (end.month - start.month) + 1);
+    totalMonths += months;
   }
   if (totalMonths > 0) return Math.round((totalMonths / 12) * 10) / 10;
 
   const text = `${profile?.basics?.summary || ''} ${profile?.rawResumeText || ''}`;
-  const m = text.match(/\b(\d{1,2}(?:\.\d)?)\s*\+?\s*years?\s+(?:of\s+)?experience\b/i);
-  return m ? Number(m[1]) : null;
+  const yrMatch = text.match(/\b(\d{1,2}(?:\.\d)?)\s*\+?\s*(?:years?|yrs?)\s+(?:of\s+)?(?:relevant\s+|work\s+|industry\s+)?experience\b/i);
+  if (yrMatch) return Number(yrMatch[1]);
+  const moMatch = text.match(/\b(\d{1,2})\s*\+?\s*months?\s+(?:of\s+)?(?:relevant\s+|internship\s+|work\s+)?experience\b/i);
+  if (moMatch) return Math.round((Number(moMatch[1]) / 12) * 10) / 10;
+  return null;
+}
+
+export function inferCandidateCountry({ location = '', freeformPreferences = '', profile = null } = {}) {
+  const combined = [
+    location,
+    profile?.basics?.location,
+    freeformPreferences,
+    profile?.basics?.phone,
+    ...(profile?.education || []).map((e) => `${e.degree || ''} ${e.institution || ''}`),
+    (profile?.rawResumeText || '').slice(0, 1500),
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  for (const country of COUNTRY_PROFILES) {
+    if (country.patterns.some((re) => re.test(combined))) {
+      return { id: country.id, label: country.label };
+    }
+  }
+  return null;
+}
+
+export function inferCandidateFields({ profile = null, targetRoles = [], skills = [], corpusText = '' } = {}) {
+  const titleSources = [
+    ...targetRoles,
+    ...(profile?.basics?.targetTitles || []),
+    ...(profile?.experience || []).map((e) => e.title).filter((t) => t && !/^experience$/i.test(t)),
+  ].join(' ');
+  const summaryAndProjects = [
+    profile?.basics?.summary || '',
+    ...(profile?.projects || []).map((p) => `${p.name || ''} ${(p.tech || []).join(' ')} ${p.description || ''}`),
+    ...(profile?.experience || []).flatMap((e) => e.highlights || []),
+  ].join(' ');
+  const skillAndEdSources = [
+    skills.join(' '),
+    ...(profile?.education || []).map((e) => `${e.degree || ''} ${e.institution || ''}`),
+    corpusText.slice(0, 4000),
+  ].join(' ');
+
+  const scores = [];
+  for (const field of FIELD_TAXONOMY) {
+    let score = 0;
+    for (const re of field.titlePatterns) {
+      if (re.test(titleSources)) score += 6;
+      if (re.test(summaryAndProjects)) score += 3;
+    }
+    for (const re of field.skillPatterns) {
+      if (re.test(skillAndEdSources)) score += 3;
+      if (re.test(summaryAndProjects)) score += 2;
+    }
+    if (score > 0) {
+      scores.push({ id: field.id, label: field.label, score, inferredRoles: field.inferredRoles });
+    }
+  }
+
+  scores.sort((a, b) => b.score - a.score);
+  const topScore = scores[0]?.score || 0;
+  // Keep fields that are genuinely supported by the resume (at least 3 points and >= 40% of top field score)
+  const active = scores.filter((s) => s.score >= 3 && s.score >= topScore * 0.35);
+
+  return {
+    primaryField: active[0] || null,
+    activeFields: new Set(active.map((a) => a.id)),
+    activeFieldLabels: active.map((a) => a.label),
+    inferredRoles: active.flatMap((a) => a.inferredRoles).slice(0, 6),
+  };
+}
+
+export function detectJobField(job) {
+  const title = String(job.title || '');
+  const catAndTags = [job.category || '', ...(Array.isArray(job.tags) ? job.tags : [])].join(' ');
+  const snippet = String(job.jdText || job.summary || '').slice(0, 600);
+
+  let best = null;
+  for (const field of FIELD_TAXONOMY) {
+    let score = 0;
+    for (const re of field.titlePatterns) {
+      if (re.test(title)) score += 6;
+      else if (re.test(catAndTags)) score += 3;
+    }
+    for (const re of field.skillPatterns) {
+      if (re.test(`${title} ${catAndTags}`)) score += 2;
+      else if (re.test(snippet)) score += 1;
+    }
+    if (score >= 3 && (!best || score > best.score)) {
+      best = { id: field.id, label: field.label, score };
+    }
+  }
+  return best;
+}
+
+export function checkLocationCompatibility(job, candidate) {
+  const candCountry = candidate.country;
+  const locText = String(job.location || '').trim();
+  const title = String(job.title || '');
+  const jdSnippet = String(job.jdText || job.summary || '').slice(0, 2500);
+  const combinedText = `${title}\n${locText}\n${jdSnippet}`;
+
+  // Hard work-authorization / residency phrases in JD or title
+  const usOnlyText =
+    /\b(?:us|u\.s\.|usa|united states)\s*(?:only|based|residents?|citizens?|work authorization|work permit)\b/i.test(combinedText) ||
+    /\b(?:must be (?:located|residing|based) in (?:the )?(?:us|usa|united states)|authorized to work in (?:the )?(?:us|usa|united states)|us citizenship required|w2 only|c2c only|north america only|americas only)\b/i.test(
+      combinedText
+    );
+  const ukEuOnlyText = /\b(?:uk only|united kingdom only|eu only|europe only|emea only|canada only|australia only|eea only|must have (?:eu|uk|us) work)\b/i.test(
+    combinedText
+  );
+
+  if (candCountry) {
+    if (candCountry.id !== 'usa' && usOnlyText && !/\bindia\b/i.test(locText)) {
+      return {
+        status: 'Mismatch',
+        isCompatible: false,
+        bonus: 0,
+        reason: `Location/work-authorization restricted to USA (incompatible with ${candCountry.label}).`,
+      };
+    }
+    if (candCountry.id === 'india' && ukEuOnlyText && !/\bindia\b/i.test(locText)) {
+      return {
+        status: 'Mismatch',
+        isCompatible: false,
+        bonus: 0,
+        reason: `Location restricted outside ${candCountry.label} (${locText || 'regional restriction'}).`,
+      };
+    }
+  }
+
+  const locLow = locText.toLowerCase();
+  if (!locLow) {
+    return { status: 'Open', isCompatible: true, bonus: 0, reason: 'Location open or not restricted.' };
+  }
+
+  // Check explicit candidate country/city match first
+  if (candCountry) {
+    const countryProfile = COUNTRY_PROFILES.find((c) => c.id === candCountry.id);
+    if (countryProfile?.patterns.some((re) => re.test(locText))) {
+      return { status: 'Matched', isCompatible: true, bonus: 6, reason: `Matches your location (${candCountry.label}).` };
+    }
+  }
+  if (candidate.location) {
+    const candCity = candidate.location.toLowerCase().split(',')[0].trim();
+    if (candCity && locLow.includes(candCity)) {
+      return { status: 'Matched', isCompatible: true, bonus: 6, reason: `Matches preferred location (${candidate.location}).` };
+    }
+  }
+
+  if (/\b(?:worldwide|anywhere|global|all locations|work from anywhere)\b/i.test(locText)) {
+    return { status: 'Matched', isCompatible: true, bonus: 4, reason: 'Open worldwide / remote anywhere.' };
+  }
+
+  if (candCountry?.id === 'india' && /\b(?:apac|asia)\b/i.test(locText) && !/\b(?:philippines|hong kong|japan|singapore only)\b/i.test(locText)) {
+    return { status: 'Matched', isCompatible: true, bonus: 4, reason: `Open to APAC (${locText}).` };
+  }
+
+  // If job.location specifies a foreign country/region/US state (and NOT worldwide/India)
+  if (candCountry) {
+    const isUsState = /,\s*(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY)\b/.test(
+      locText
+    );
+    if (candCountry.id !== 'usa' && isUsState) {
+      return {
+        status: 'Mismatch',
+        isCompatible: false,
+        bonus: 0,
+        reason: `Location restricted to US (${locText}), not open for ${candCountry.label}.`,
+      };
+    }
+
+    for (const region of FOREIGN_REGION_TOKENS) {
+      if (region.id === candCountry.id) continue;
+      if (region.patterns.some((re) => re.test(locText))) {
+        return {
+          status: 'Mismatch',
+          isCompatible: false,
+          bonus: 0,
+          reason: `Location restricted to ${locText} (outside ${candCountry.label}).`,
+        };
+      }
+    }
+  }
+
+  if (/\bremote\b/i.test(locText)) {
+    return { status: 'Open', isCompatible: true, bonus: 2, reason: 'Listed as Remote without country lock.' };
+  }
+
+  return { status: 'Open', isCompatible: true, bonus: 0, reason: `Location: ${locText}` };
 }
 
 /**
@@ -231,19 +594,37 @@ export function buildCandidateContext(profile = null, overrides = {}) {
 
   const corpusLower = corpusText.toLowerCase();
   const domainTokens = new Set(extractDomainTokens(corpusText));
+  const country = inferCandidateCountry({ location, freeformPreferences, profile: base });
+  const fieldProfile = inferCandidateFields({
+    profile: mergedProfile,
+    targetRoles,
+    skills: allSkills,
+    corpusText,
+  });
+  const effectiveTargetRoles = targetRoles.length ? targetRoles : fieldProfile.inferredRoles;
+  const ragChunks = buildCandidateRagVectorIndex({
+    profile: mergedProfile,
+    skills: allSkills,
+    targetRoles: effectiveTargetRoles,
+    freeformPreferences,
+  });
 
   return {
     profile: mergedProfile,
     skills: allSkills,
-    targetRoles,
+    targetRoles: effectiveTargetRoles,
+    explicitTargetRoles: targetRoles,
     qualifications,
     manualQualifications,
     yearsExperience: Number.isFinite(yearsExperience) ? yearsExperience : null,
     location,
+    country,
+    fieldProfile,
     freeformPreferences,
     parsedPreferences,
     corpusLower,
     domainTokens,
+    ragChunks,
   };
 }
 
@@ -356,45 +737,82 @@ export function scoreJobAgainstCandidate(job, candidate) {
     const skillBoost = candidate.skills.length > 0 ? Math.min(50, (candidateSkillHits.length / Math.min(4, candidate.skills.length)) * 50) : 15;
     const domainRatio = Math.min(1, matchedDomainTokens.length / Math.min(10, jobDomainTokens.length));
     skillScore = Math.round(Math.min(100, skillBoost + domainRatio * 55));
+    if (job.sourceType !== 'government' && candidateSkillHits.length === 0) {
+      skillScore = Math.min(skillScore, 35);
+    }
   }
 
-  // 2. Role / Field Alignment (0-100)
+  // 2. Role / Field Alignment (0-100) — considers ALL resume fields, titles, projects, and education
   let roleScore = 50;
+  let fieldStatus = 'Open';
+  let fieldReason = '';
+  let hardFieldBlocker = false;
   const titleAndCat = `${title} ${category}`.toLowerCase();
-  if (candidate.targetRoles.length > 0) {
-    const roleHits = candidate.targetRoles.filter((r) => {
-      const words = r.toLowerCase().split(/\s+/).filter((w) => w.length >= 3 && !STOPWORDS.has(w));
-      return words.some((w) => titleAndCat.includes(w));
-    });
-    const partialBodyHits =
-      roleHits.length === 0 &&
-      candidate.targetRoles.some((r) =>
-        r
-          .toLowerCase()
-          .split(/\s+/)
-          .filter((w) => w.length >= 4 && !STOPWORDS.has(w))
-          .some((w) => jobLower.includes(w))
-      );
-    roleScore = roleHits.length > 0 ? Math.min(100, 70 + roleHits.length * 15) : partialBodyHits ? 45 : 20;
-  } else if (matchedDomainTokens.some((t) => titleAndCat.includes(t))) {
-    roleScore = 80;
+  const jobField = detectJobField(job);
+  const candFields = candidate.fieldProfile?.activeFields || new Set();
+
+  if (jobField && candFields.size > 0) {
+    if (candFields.has(jobField.id)) {
+      fieldStatus = 'Matched';
+      fieldReason = `Matches your field (${jobField.label}).`;
+    } else {
+      fieldStatus = 'Mismatch';
+      hardFieldBlocker = true;
+      roleScore = 10;
+      fieldReason = `Field mismatch: role is in ${jobField.label}, while your resume covers ${(candidate.fieldProfile?.activeFieldLabels || []).join(', ')}.`;
+    }
   }
 
-  // 3. Experience Compatibility (0-100)
+  if (!hardFieldBlocker) {
+    if (candidate.targetRoles.length > 0) {
+      const roleHits = candidate.targetRoles.filter((r) => {
+        const words = r.toLowerCase().split(/\s+/).filter((w) => w.length >= 3 && !STOPWORDS.has(w));
+        return words.some((w) => titleAndCat.includes(w));
+      });
+      const partialBodyHits =
+        roleHits.length === 0 &&
+        candidate.targetRoles.some((r) =>
+          r
+            .toLowerCase()
+            .split(/\s+/)
+            .filter((w) => w.length >= 4 && !STOPWORDS.has(w))
+            .some((w) => jobLower.includes(w))
+        );
+      roleScore =
+        roleHits.length > 0
+          ? Math.min(100, 72 + roleHits.length * 14)
+          : fieldStatus === 'Matched'
+            ? 68
+            : partialBodyHits
+              ? 42
+              : 20;
+    } else if (fieldStatus === 'Matched') {
+      roleScore = 78;
+    } else if (matchedDomainTokens.some((t) => titleAndCat.includes(t))) {
+      roleScore = 65;
+    }
+  }
+
+  // 3. Experience Compatibility (0-100) — strict gate so 3-5 yr roles are not shown as Great Fit to 1 yr candidates
   let reqExp = extractExperienceRange(fullJobText);
-  if (!reqExp && /\b(?:director|vp|vice president|principal|head of|chief)\b/i.test(title)) {
+  if (!reqExp && /\b(?:director|vp|vice president|principal|head of|chief|architect)\b/i.test(title)) {
     reqExp = { min: 7, max: null, label: 'Leadership (7+ yrs inferred)' };
   } else if (!reqExp && /\b(?:senior|sr\.?|staff|lead)\b/i.test(title)) {
     reqExp = { min: 5, max: null, label: 'Senior (5+ yrs inferred)' };
+  } else if (!reqExp && /\b(?:mid[- ]?level|mid[- ]?senior)\b/i.test(title)) {
+    reqExp = { min: 3, max: null, label: 'Mid-level (3+ yrs inferred)' };
   }
   let expStatus = 'Not Specified';
   let expScore = 75;
   let expReason = 'Experience level not explicitly restricted in listing.';
+  let hardExpBlocker = false;
+  let expSlightGap = false;
 
   if (reqExp) {
     if (candidate.yearsExperience === null) {
       expStatus = 'Check Required';
-      expScore = 65;
+      expScore = reqExp.min >= 3 ? 45 : 65;
+      if (reqExp.min >= 3) expSlightGap = true;
       expReason = `Requires ${reqExp.label} (add your years of experience for exact check).`;
     } else if (candidate.yearsExperience + 0.5 >= reqExp.min && (reqExp.max === null || candidate.yearsExperience <= reqExp.max + 3)) {
       expStatus = 'Matched';
@@ -403,8 +821,15 @@ export function scoreJobAgainstCandidate(job, candidate) {
     } else if (candidate.yearsExperience + 0.5 < reqExp.min) {
       const gap = Math.round((reqExp.min - candidate.yearsExperience) * 10) / 10;
       expStatus = 'Under-experienced';
-      expScore = gap <= 1.5 ? 55 : 20;
-      expReason = `Requires ${reqExp.label}; you show ~${candidate.yearsExperience} yrs (${gap} yrs gap).`;
+      if (gap >= 2) {
+        hardExpBlocker = true;
+        expScore = 5;
+        expReason = `Experience gap: requires ${reqExp.label}, while you have ~${candidate.yearsExperience} yrs (${gap} yrs short).`;
+      } else {
+        expSlightGap = true;
+        expScore = 40;
+        expReason = `Stretch role: requires ${reqExp.label}; you have ~${candidate.yearsExperience} yrs (${gap} yrs short).`;
+      }
     } else {
       expStatus = 'Over-qualified';
       expScore = 65;
@@ -460,17 +885,12 @@ export function scoreJobAgainstCandidate(job, candidate) {
     }
   }
 
-  // Location bonus/note (never a hard fail for remote)
-  let locationBonus = 0;
-  if (candidate.location && job.location) {
-    const locLow = String(job.location).toLowerCase();
-    const candCity = candidate.location.toLowerCase().split(',')[0].trim();
-    if (locLow.includes('remote') || locLow.includes('worldwide') || locLow.includes('anywhere') || (candCity && locLow.includes(candCity))) {
-      locationBonus = 5;
-    }
-  }
+  // 5. Location & Country Eligibility Check
+  const locationCheck = checkLocationCompatibility(job, candidate);
+  const locationBonus = locationCheck.bonus || 0;
+  const hardLocationBlocker = !locationCheck.isCompatible;
 
-  // 5. Custom Freeform Preferences Adjustment
+  // 6. Custom Freeform Preferences Adjustment
   let prefDelta = 0;
   let prefStatus = 'Neutral';
   const prefNotes = [];
@@ -499,29 +919,65 @@ export function scoreJobAgainstCandidate(job, candidate) {
     prefNotes.push(`Matches preferences: ${posHits.slice(0, 4).join(', ')}.`);
   }
 
+  // 7. RAG Semantic Vector Similarity (chunked resume vs job posting)
+  const ragMatch = scoreJobRagSimilarity(job, candidate.ragChunks || []);
+
   // Weighted composite fit score
-  const rawScore = Math.round(
-    skillScore * 0.5 + roleScore * 0.2 + expScore * 0.15 + qualScore * 0.15 + locationBonus + prefDelta
+  let rawScore = Math.round(
+    skillScore * 0.46 +
+      roleScore * 0.18 +
+      expScore * 0.15 +
+      qualScore * 0.13 +
+      ragMatch.ragScore * 0.08 +
+      locationBonus +
+      prefDelta
   );
+  if (hardLocationBlocker) rawScore = Math.min(rawScore - 35, 30);
+  if (hardFieldBlocker) rawScore = Math.min(rawScore - 25, 35);
+  if (hardExpBlocker) rawScore = Math.min(rawScore - 25, 42);
+  else if (expSlightGap) rawScore = Math.min(rawScore - 8, 68);
   const fitScore = Math.max(0, Math.min(100, rawScore));
 
   let fitTier = 'Bad Fit';
   let likelihood = 'Low';
   const hasCoreMatch = skillScore >= 50 && roleScore >= 40;
-  if (!hardQualBlocker && !blockedHit && hasCoreMatch && fitScore >= 70 && expStatus !== 'Under-experienced') {
+  if (
+    !hardLocationBlocker &&
+    !hardFieldBlocker &&
+    !hardQualBlocker &&
+    !hardExpBlocker &&
+    !expSlightGap &&
+    !blockedHit &&
+    hasCoreMatch &&
+    fitScore >= 70 &&
+    expStatus !== 'Under-experienced'
+  ) {
     fitTier = 'Great Fit';
     likelihood = 'High';
-  } else if (!hardQualBlocker && fitScore >= 45 && (skillScore >= 30 || roleScore >= 45)) {
+  } else if (
+    !hardLocationBlocker &&
+    !hardFieldBlocker &&
+    !hardQualBlocker &&
+    !hardExpBlocker &&
+    fitScore >= 45 &&
+    (skillScore >= 30 || roleScore >= 45)
+  ) {
     fitTier = 'Okay Fit';
     likelihood = 'Medium';
   }
 
   const fitReasons = [];
+  if (hardLocationBlocker) fitReasons.push(locationCheck.reason);
+  if (fieldReason) fitReasons.push(fieldReason);
   if (matchedSkills.length) fitReasons.push(`Matched skills: ${matchedSkills.slice(0, 6).join(', ')}`);
   else if (matchedDomainTokens.length) fitReasons.push(`Matched domain terms: ${matchedDomainTokens.slice(0, 5).join(', ')}`);
   if (missingSkills.length) fitReasons.push(`Missing skills: ${missingSkills.slice(0, 5).join(', ')}`);
+  if (ragMatch.topChunks[0] && ragMatch.topChunks[0].similarity >= 0.15) {
+    fitReasons.push(`RAG vector match (${ragMatch.ragScore}%): top evidence in ${ragMatch.topChunks[0].section}`);
+  }
   fitReasons.push(qualReason);
   if (reqExp) fitReasons.push(expReason);
+  if (!hardLocationBlocker && locationCheck.status === 'Matched') fitReasons.push(locationCheck.reason);
   fitReasons.push(...prefNotes);
 
   const mlFeatures = {
@@ -530,6 +986,9 @@ export function scoreJobAgainstCandidate(job, candidate) {
     roleMatchScore: Number((roleScore / 100).toFixed(3)),
     expMatchScore: Number((expScore / 100).toFixed(3)),
     qualMatchScore: Number((qualScore / 100).toFixed(3)),
+    ragSimilarity: Number((ragMatch.ragScore / 100).toFixed(3)),
+    locationCompatible: locationCheck.isCompatible ? 1 : 0,
+    fieldMatched: fieldStatus === 'Mismatch' ? 0 : 1,
     prefDelta,
     isGovt: job.sourceType === 'government' ? 1 : 0,
     heuristicFitScore: fitScore,
@@ -545,7 +1004,13 @@ export function scoreJobAgainstCandidate(job, candidate) {
     matchedDomainTerms: matchedDomainTokens.slice(0, 10),
     qualificationMatch: { status: qualStatus, required: reqQual.keys, disciplines: reqQual.disciplines, reason: qualReason },
     experienceMatch: { status: expStatus, required: reqExp?.label || 'Not specified', reason: expReason },
+    locationMatch: locationCheck,
+    fieldMatch: { status: fieldStatus, jobField: jobField?.label || 'General', reason: fieldReason },
     preferenceMatch: { status: prefStatus, delta: prefDelta, notes: prefNotes },
+    ragMatch: {
+      score: ragMatch.ragScore,
+      topChunks: ragMatch.topChunks,
+    },
     mlFeatures,
     fitReasons,
   };

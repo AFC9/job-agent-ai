@@ -6,6 +6,7 @@ import { fetchJobFromUrl } from './jobFetcher.js';
 import { tailorResumeForJob, tailoredResumeToMarkdown } from './tailor.js';
 import { generateResumePdf } from './pdf.js';
 import { ensureDir, loadProfile, saveApplicationRecord, writeJson } from './store.js';
+import { indexJobPostingRag } from './rag.js';
 
 export function slugify(text) {
   return String(text || 'job')
@@ -27,6 +28,7 @@ export async function runTailorPipeline({
   title = '',
   profilePath = null,
   profileOverride = null,
+  userId = null,
   llmOverrides = {},
   allowFallback = true,
 }) {
@@ -63,12 +65,20 @@ export async function runTailorPipeline({
   job.company = job.company || 'Target Company';
   job.title = job.title || 'Software Engineer';
 
-  const result = await tailorResumeForJob({ profile, job, llm, allowFallback });
+  const result = await tailorResumeForJob({ profile, job, userId, llm, allowFallback });
 
   const stamp = new Date().toISOString().slice(0, 10);
   const slug = `${stamp}-${slugify(job.company)}-${slugify(job.title)}`;
   const outDir = path.join(cfg.outputDir, slug);
   ensureDir(outDir);
+
+  if (userId) {
+    await indexJobPostingRag({
+      userId,
+      job: { ...job, jobId: slug },
+      llm,
+    }).catch(() => {});
+  }
 
   const mdPath = path.join(outDir, 'resume.md');
   const htmlPath = path.join(outDir, 'resume.html');
@@ -94,6 +104,7 @@ export async function runTailorPipeline({
     baselineAts: result.baselineAts,
     finalAts: result.finalAts,
     antiSlop: result.antiSlop,
+    ragContext: result.ragContext,
     coverNote: result.coverNote,
     tailoredResume: result.tailoredResume,
     files: {

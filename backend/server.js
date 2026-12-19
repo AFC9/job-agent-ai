@@ -7,20 +7,21 @@ import { getConfig } from './config.js';
 import { runTailorPipeline } from './core/pipeline.js';
 import { crawlAndMatchJobs } from './core/jobCrawler.js';
 import { parseUploadedResume } from './core/resumeParser.js';
+import { answerRagQuery, indexUserResumeRag } from './core/rag.js';
+import { LlmClient } from './llm/client.js';
 import {
   loadApplications,
   loadDiscoveredJobs,
-  loadProfile,
   readJson,
   saveApplicationRecord,
   writeJson,
 } from './core/store.js';
-import { isChromeCdpAvailable, launchAssistedApplication, launchChromeWithCdp } from './browser/applicator.js';
 import { getDb } from './db/index.js';
 import {
   DEFAULT_LOCAL_USER_ID,
   ensureLocalDefaultUser,
   getActiveResume,
+  getRagStats,
   getUserPreferences,
   listApplicationsDb,
   listJobFeedback,
@@ -232,12 +233,12 @@ export function createServer() {
       if (req.method === 'GET' && pathname === '/api/status') {
         const { db, sessionUser, activeUser, storedResume } = await resolveActiveContext(req);
         const profile = storedResume?.profile || (fs.existsSync(cfg.profilePath) ? readJson(cfg.profilePath) : null);
-        const chromeCdpReady = await isChromeCdpAvailable(cfg.browser.cdpUrl);
         const prefs = await getUserPreferences(activeUser.id);
         const dbApps = await listApplicationsDb(activeUser.id);
         const fallbackApps = activeUser.id === DEFAULT_LOCAL_USER_ID ? loadApplications().reverse() : [];
         const applications = dbApps.length ? dbApps : fallbackApps;
         const versions = await listResumeVersions(activeUser.id);
+        const ragStats = await getRagStats(activeUser.id);
 
         return sendJson(res, 200, {
           authenticated: Boolean(sessionUser),
@@ -268,7 +269,7 @@ export function createServer() {
               }
             : null,
           preferences: prefs,
-          chromeCdpReady,
+          ragStats,
           llmProvider: cfg.llm.provider,
           applications,
         });
@@ -299,7 +300,15 @@ export function createServer() {
           parsedProfile: body,
         });
         if (activeUser.id === DEFAULT_LOCAL_USER_ID) writeJson(cfg.profilePath, body);
-        return sendJson(res, 200, { saved: true, profile: saved.profile, storedResume: saved });
+        const prefs = await getUserPreferences(activeUser.id);
+        const ragIndex = await indexUserResumeRag({
+          userId: activeUser.id,
+          docId: saved.id || 'active-resume',
+          profile: saved.profile,
+          prefs,
+          llm: new LlmClient(),
+        }).catch(() => null);
+        return sendJson(res, 200, { saved: true, profile: saved.profile, storedResume: saved, ragIndex });
       }
 
       if (req.method === 'POST' && pathname === '/api/profile/upload') {
@@ -319,9 +328,18 @@ export function createServer() {
           parsedProfile: parsed.profile,
         });
         if (activeUser.id === DEFAULT_LOCAL_USER_ID) writeJson(cfg.profilePath, parsed.profile);
+        const prefs = await getUserPreferences(activeUser.id);
+        const ragIndex = await indexUserResumeRag({
+          userId: activeUser.id,
+          docId: saved.id || 'active-resume',
+          profile: parsed.profile,
+          prefs,
+          llm: new LlmClient(),
+        }).catch(() => null);
         return sendJson(res, 200, {
           usedLlm: parsed.usedLlm,
           profile: parsed.profile,
+          ragIndex,
           storedResume: {
             id: saved.id,
             filename: saved.filename,
@@ -351,17 +369,6 @@ export function createServer() {
         return sendJson(res, 200, { saved: true, preferences: saved });
       }
 
-      if (req.method === 'POST' && pathname === '/api/chrome/launch') {
-        const result = await launchChromeWithCdp(cfg);
-        return sendJson(res, 200, {
-          launched: true,
-          alreadyRunning: Boolean(result.alreadyRunning),
-          message: result.alreadyRunning
-            ? `Chrome is already connected on ${result.cdpUrl}. All job forms will open as new tabs in that window.`
-            : `Launched Google Chrome (${result.userDataDir}) on ${result.cdpUrl}. Sign in once in that window; all job forms will open as new tabs there.`,
-        });
-      }
-
       if (req.method === 'POST' && pathname === '/api/tailor') {
         const { activeUser, storedResume } = await resolveActiveContext(req);
         const body = await readBody(req);
@@ -372,6 +379,7 @@ export function createServer() {
           company: body.company || '',
           title: body.title || '',
           profileOverride: storedResume?.profile || null,
+          userId: activeUser.id,
         });
         await saveApplicationDb(activeUser.id, {
           jobId: report.jobId,
@@ -403,35 +411,6 @@ export function createServer() {
         if (!fs.existsSync(pdfPath)) return sendJson(res, 404, { error: 'PDF not found' });
         res.writeHead(200, { 'Content-Type': 'application/pdf' });
         return fs.createReadStream(pdfPath).pipe(res);
-      }
-
-      if (req.method === 'POST' && pathname === '/api/apply') {
-        const { activeUser, storedResume } = await resolveActiveContext(req);
-        const body = await readBody(req);
-        const dir = safeJobDir(cfg.outputDir, body.jobId);
-        const report = readJson(path.join(dir, 'report.json'));
-        if (!report) return sendJson(res, 404, { error: 'Tailored report not found' });
-
-        const jdUrl = body.jdUrl || report.job?.jdUrl || '';
-        const applyUrl = body.applyUrl || report.job?.applyUrl || '';
-        if (!jdUrl && !applyUrl) {
-          return sendJson(res, 400, { error: 'Provide either a Job Description URL or an Application Form URL.' });
-        }
-
-        const profile = storedResume?.profile || loadProfile();
-        const result = await launchAssistedApplication({
-          jdUrl,
-          applyUrl,
-          profile,
-          resumePdfPath: report.files.pdfPath,
-          coverNote: report.coverNote,
-          job: report.job,
-          interactiveWait: false,
-        });
-
-        saveApplicationRecord({ jobId: report.jobId, status: 'drafted' });
-        await saveApplicationDb(activeUser.id, { jobId: report.jobId, status: 'drafted' });
-        return sendJson(res, 200, result);
       }
 
       if (req.method === 'GET' && pathname === '/api/discover') {
@@ -483,6 +462,8 @@ export function createServer() {
                 .map((s) => s.trim())
                 .filter(Boolean),
           minFit: Number(body.minFit || 0),
+          includeForeignOnly: Boolean(body.includeForeignOnly),
+          includeUnrelatedFields: Boolean(body.includeUnrelatedFields),
           profileOverride: storedResume?.profile || null,
         });
         return sendJson(res, 200, result);
@@ -511,6 +492,70 @@ export function createServer() {
         const { activeUser } = await resolveActiveContext(req);
         const rows = await listJobFeedback(activeUser.id);
         return sendJson(res, 200, { count: rows.length, rows });
+      }
+
+      // ==================== RAG VECTOR STORE & RETRIEVAL ====================
+      if (req.method === 'GET' && pathname === '/api/rag/stats') {
+        const { activeUser } = await resolveActiveContext(req);
+        const stats = await getRagStats(activeUser.id);
+        return sendJson(res, 200, stats);
+      }
+
+      if (req.method === 'POST' && pathname === '/api/rag/index') {
+        const { activeUser, storedResume } = await resolveActiveContext(req);
+        const profile =
+          storedResume?.profile ||
+          (activeUser.id === DEFAULT_LOCAL_USER_ID && fs.existsSync(cfg.profilePath)
+            ? readJson(cfg.profilePath)
+            : null);
+        if (!profile) {
+          return sendJson(res, 404, { error: 'Upload or save a resume before indexing RAG vectors.' });
+        }
+        const prefs = await getUserPreferences(activeUser.id);
+        const indexed = await indexUserResumeRag({
+          userId: activeUser.id,
+          docId: storedResume?.id || 'active-resume',
+          profile,
+          prefs,
+          llm: new LlmClient(),
+        });
+        const stats = await getRagStats(activeUser.id);
+        return sendJson(res, 200, { ...indexed, stats });
+      }
+
+      if (req.method === 'POST' && pathname === '/api/rag/query') {
+        const { activeUser, storedResume } = await resolveActiveContext(req);
+        const body = await readBody(req);
+        if (!body.query || !String(body.query).trim()) {
+          return sendJson(res, 400, { error: 'query is required.' });
+        }
+        // Auto-index resume once if vector table is empty for this user
+        let stats = await getRagStats(activeUser.id);
+        if (stats.totalChunks === 0) {
+          const profile =
+            storedResume?.profile ||
+            (activeUser.id === DEFAULT_LOCAL_USER_ID && fs.existsSync(cfg.profilePath)
+              ? readJson(cfg.profilePath)
+              : null);
+          if (profile) {
+            const prefs = await getUserPreferences(activeUser.id);
+            await indexUserResumeRag({
+              userId: activeUser.id,
+              docId: storedResume?.id || 'active-resume',
+              profile,
+              prefs,
+              llm: new LlmClient(),
+            });
+          }
+        }
+        const result = await answerRagQuery({
+          query: String(body.query).trim(),
+          userId: activeUser.id,
+          docTypes: Array.isArray(body.docTypes) ? body.docTypes : null,
+          topK: Number(body.topK || 5),
+          llm: new LlmClient(),
+        });
+        return sendJson(res, 200, result);
       }
 
       if (req.method === 'POST' && pathname === '/api/applications/status') {

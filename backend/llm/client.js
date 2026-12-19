@@ -54,6 +54,87 @@ export class LlmClient {
     return extractJson(raw);
   }
 
+  /**
+   * Generates a dense vector embedding for a single text using the configured provider.
+   */
+  async embed(text) {
+    const clean = String(text || '').trim();
+    if (!clean) return [];
+
+    if (this.provider === 'mock') {
+      throw new Error('Mock LLM client must be overridden in tests.');
+    }
+    if (this.provider === 'ollama') {
+      const url = `${this.cfg.ollamaBaseUrl.replace(/\/+$/, '')}/api/embeddings`;
+      const model = this.cfg.ollamaEmbedModel || 'nomic-embed-text';
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model, prompt: clean }),
+      });
+      if (!res.ok) {
+        throw new Error(`Ollama embeddings error (${res.status}): ${await res.text()}`);
+      }
+      const data = await res.json();
+      if (!Array.isArray(data?.embedding)) throw new Error('Ollama returned invalid embedding');
+      return data.embedding;
+    }
+    if (this.provider === 'gemini') {
+      if (!this.cfg.geminiApiKey) throw new Error('GEMINI_API_KEY is missing in .env');
+      const model = this.cfg.geminiEmbedModel || 'text-embedding-004';
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:embedContent?key=${encodeURIComponent(this.cfg.geminiApiKey)}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: `models/${model}`,
+          content: { parts: [{ text: clean }] },
+        }),
+      });
+      if (!res.ok) {
+        throw new Error(`Gemini embeddings error (${res.status}): ${await res.text()}`);
+      }
+      const data = await res.json();
+      if (!Array.isArray(data?.embedding?.values)) throw new Error('Gemini returned invalid embedding');
+      return data.embedding.values;
+    }
+    if (this.provider === 'openai') {
+      if (!this.cfg.openaiApiKey && this.cfg.openaiBaseUrl.includes('api.openai.com')) {
+        throw new Error('OPENAI_API_KEY is missing in .env');
+      }
+      const url = `${this.cfg.openaiBaseUrl}/embeddings`;
+      const model = this.cfg.openaiEmbedModel || 'text-embedding-3-small';
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(this.cfg.openaiApiKey ? { Authorization: `Bearer ${this.cfg.openaiApiKey}` } : {}),
+        },
+        body: JSON.stringify({ model, input: clean }),
+      });
+      if (!res.ok) {
+        throw new Error(`OpenAI embeddings error (${res.status}): ${await res.text()}`);
+      }
+      const data = await res.json();
+      const vec = data?.data?.[0]?.embedding;
+      if (!Array.isArray(vec)) throw new Error('OpenAI returned invalid embedding');
+      return vec;
+    }
+
+    throw new Error(`Unsupported LLM_PROVIDER "${this.provider}" for embeddings.`);
+  }
+
+  /**
+   * Generates dense embeddings for a batch of texts sequentially/concisely.
+   */
+  async embedBatch(texts = []) {
+    const vectors = [];
+    for (const t of texts) {
+      vectors.push(await this.embed(t));
+    }
+    return vectors;
+  }
+
   async #callOllama({ system, prompt, temperature, json }) {
     const url = `${this.cfg.ollamaBaseUrl.replace(/\/+$/, '')}/api/chat`;
     const body = {

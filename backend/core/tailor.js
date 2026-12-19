@@ -1,6 +1,7 @@
 import { LlmClient } from '../llm/client.js';
 import { analyzeAtsMatch, flattenProfileText } from './ats.js';
 import { AI_SLOP_PHRASES, lintTailoredResume } from './antiSlop.js';
+import { chunkProfileForRag, embedTextsWithFallback, retrieveRelevantContext } from './rag.js';
 
 const ANTI_SLOP_SYSTEM_PROMPT = `You are a blunt, senior engineering hiring manager and resume editor.
 Your job is to tailor a candidate's real resume to a specific job description so it passes ATS keyword filters AND reads like a sharp, grounded human engineer wrote it.
@@ -142,11 +143,11 @@ export function deterministicTailor(profile, atsBaseline, job) {
 /**
  * Main tailoring pipeline:
  * 1. Extract JD requirements
- * 2. Compute baseline ATS coverage from master profile
- * 3. Generate tailored resume via LLM (with deterministic fallback option)
+ * 2. Compute baseline ATS coverage + retrieve top-K RAG evidence chunks from vector store
+ * 3. Generate tailored resume via LLM grounded in retrieved RAG chunks (with deterministic fallback)
  * 4. Run Anti-AI-Slop lint + ATS check + up to 2 automatic rewrite passes
  */
-export async function tailorResumeForJob({ profile, job, llm = new LlmClient(), allowFallback = true }) {
+export async function tailorResumeForJob({ profile, job, userId = null, llm = new LlmClient(), allowFallback = true }) {
   const jdReq = await extractJobRequirements({
     jdText: job.jdText,
     title: job.title,
@@ -161,13 +162,76 @@ export async function tailorResumeForJob({ profile, job, llm = new LlmClient(), 
     extraRequiredKeywords: jdReq.requiredKeywords,
   });
 
+  // Retrieve top-K semantically relevant resume/project evidence chunks (RAG)
+  const ragQueryText = [
+    `${job.title || ''} ${job.company || ''}`,
+    jdReq.roleSummary,
+    ...(jdReq.requiredKeywords || []),
+    ...(jdReq.topPriorities || []),
+    String(job.jdText || '').slice(0, 3000),
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  let ragRetrieval = null;
+  if (userId) {
+    try {
+      const dbRet = await retrieveRelevantContext({
+        queryText: ragQueryText,
+        userId,
+        docTypes: ['resume'],
+        topK: 6,
+        llm,
+      });
+      if (dbRet.results.length > 0) ragRetrieval = dbRet;
+    } catch {
+      // Fallback transparently to in-memory chunk embedding below
+    }
+  }
+
+  if (!ragRetrieval) {
+    const profileChunks = chunkProfileForRag(profile);
+    const embedded = await embedTextsWithFallback(
+      profileChunks.map((c) => c.content),
+      { llm }
+    );
+    const inMemoryChunks = profileChunks.map((c, idx) => ({
+      ...c,
+      docType: 'resume',
+      docId: 'active-profile',
+      embeddingProvider: embedded.provider,
+      embeddingModel: embedded.model,
+      embedding: embedded.vectors[idx] || [],
+    }));
+    ragRetrieval = await retrieveRelevantContext({
+      queryText: ragQueryText,
+      chunksOverride: inMemoryChunks,
+      topK: 6,
+      llm,
+    });
+  }
+
+  const ragContext = {
+    enabled: true,
+    provider: ragRetrieval.provider,
+    model: ragRetrieval.model,
+    usedRemoteEmbeddings: ragRetrieval.usedRemoteEmbeddings,
+    totalIndexedChunks: ragRetrieval.totalIndexedChunks,
+    retrievedChunks: ragRetrieval.results.map((r) => ({
+      section: r.section,
+      similarity: r.similarity,
+      content: r.content,
+      docType: r.docType,
+    })),
+  };
+
   let tailored;
   let usedLlm = false;
 
   try {
     tailored = await llm.completeJson({
       system: ANTI_SLOP_SYSTEM_PROMPT,
-      prompt: buildTailorPrompt({ profile, job, jdReq, baselineAts }),
+      prompt: buildTailorPrompt({ profile, job, jdReq, baselineAts, ragContext }),
       temperature: 0.2,
     });
     usedLlm = true;
@@ -226,17 +290,25 @@ export async function tailorResumeForJob({ profile, job, llm = new LlmClient(), 
     baselineAts,
     finalAts,
     antiSlop: lint,
+    ragContext,
     tailoredResume: tailored,
     coverNote: tailored.coverNote || '',
   };
 }
 
-function buildTailorPrompt({ profile, job, jdReq, baselineAts }) {
+function buildTailorPrompt({ profile, job, jdReq, baselineAts, ragContext }) {
+  const retrievedEvidenceBlock = (ragContext?.retrievedChunks || [])
+    .map((c, idx) => `[Evidence #${idx + 1} | ${c.section} | sim=${c.similarity}]\n${c.content}`)
+    .join('\n\n');
+
   return `Target Job: ${job.title} at ${job.company}
 Role Summary: ${jdReq.roleSummary}
 Top Priorities: ${(jdReq.topPriorities || []).join('; ')}
 Must-Include ATS Keywords (candidate has these): ${(baselineAts.mustIncludeKeywords || []).join(', ')}
 True Gaps (candidate does NOT have — DO NOT claim these): ${(baselineAts.missingFromProfile || []).join(', ')}
+
+Top Retrieved Resume Evidence Chunks (RAG Vector Similarity):
+${retrievedEvidenceBlock || 'N/A'}
 
 Master Candidate Profile:
 ${JSON.stringify({

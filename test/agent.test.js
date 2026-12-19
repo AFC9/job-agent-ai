@@ -11,10 +11,15 @@ import { parseJobHtml } from '../backend/core/jobFetcher.js';
 import { tailorResumeForJob } from '../backend/core/tailor.js';
 import { generateResumePdf } from '../backend/core/pdf.js';
 import { extractResumeText, parseUploadedResume } from '../backend/core/resumeParser.js';
-import { fillApplicationFormOnPage, getCdpPort, scanAndClickApplyButton } from '../backend/browser/applicator.js';
 import { getConfig } from '../backend/config.js';
 import { buildCandidateContext, rankDiscoveredJobs, scoreJobAgainstCandidate } from '../backend/core/jobMatcher.js';
 import { parseIndGovtJobsFeed, parseRssJobsXml } from '../backend/core/jobCrawler.js';
+import {
+  chunkProfileForRag,
+  embedTextsWithFallback,
+  retrieveRelevantContext,
+  scoreJobRagSimilarity,
+} from '../backend/core/rag.js';
 import { createServer } from '../backend/server.js';
 import { closeDb } from '../backend/db/index.js';
 
@@ -201,163 +206,6 @@ test('PDF generator and PDF resume upload parser round-trip real candidate detai
   assert.ok(parsed.profile.skills.core.includes('Node.js'));
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
-});
-
-test('Playwright scans Apply button on JD page and fills application form + resume upload', async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'job-agent-form-'));
-  const pdfPath = path.join(tmpDir, 'tailored.pdf');
-  fs.writeFileSync(pdfPath, '%PDF-1.4\n%%EOF\n');
-
-  const browser = await chromium.launch({ headless: true });
-  try {
-    const context = await browser.newContext();
-    const page = await context.newPage();
-
-    // JD page with an "Apply Now" button that reveals/navigates to the application form
-    await page.setContent(`
-      <html>
-        <body>
-          <h1>Backend Engineer</h1>
-          <p>Great job description here.</p>
-          <button id="applyBtn" onclick="document.getElementById('appForm').style.display='block'">Apply Now</button>
-          <form id="appForm" style="display:none">
-            <label for="fname">Full Name</label>
-            <input id="fname" name="name" type="text" />
-            <label for="femail">Email</label>
-            <input id="femail" name="email" type="email" />
-            <label for="fresume">Resume</label>
-            <input id="fresume" name="resume" type="file" style="opacity:0" />
-            <label for="fsponsor">Will you require visa sponsorship?</label>
-            <select id="fsponsor"><option value="">Select</option><option value="Yes">Yes</option><option value="No">No</option></select>
-            <label for="fwhy">Why do you want to work here?</label>
-            <textarea id="fwhy"></textarea>
-          </form>
-        </body>
-      </html>
-    `);
-
-    const scan = await scanAndClickApplyButton(page, context);
-    assert.equal(scan.clickedApply, 'Apply Now');
-
-    const filled = await fillApplicationFormOnPage(scan.page, {
-      profile: {
-        basics: { fullName: 'Ashish Mane', email: 'ashish@example.com' },
-        applicationAnswers: { requireSponsorship: 'No', whyThisCompany: 'Strong engineering culture.' },
-      },
-      resumePdfPath: pdfPath,
-      coverNote: 'Built scalable Node.js APIs.',
-      job: { company: 'TestCo', title: 'Backend Engineer' },
-      llm: { complete: async () => '' },
-    });
-
-    assert.equal(await page.locator('#fname').inputValue(), 'Ashish Mane');
-    assert.equal(await page.locator('#femail').inputValue(), 'ashish@example.com');
-    assert.equal(await page.locator('#fsponsor').inputValue(), 'No');
-    assert.equal(await page.locator('#fwhy').inputValue(), 'Built scalable Node.js APIs.');
-    const fileCount = await page.locator('#fresume').evaluate((el) => el.files.length);
-    assert.equal(fileCount, 1);
-    assert.ok(filled.length >= 4);
-  } finally {
-    await browser.close();
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
-});
-
-test('Browser config unifies Chrome CDP port and supports custom CHROME_USER_DATA_DIR', () => {
-  assert.equal(getCdpPort('http://127.0.0.1:9222'), 9222);
-  assert.equal(getCdpPort('http://localhost:9333/'), 9333);
-  assert.equal(getCdpPort('invalid-url'), 9222);
-
-  const prevDir = process.env.CHROME_USER_DATA_DIR;
-  const prevProfile = process.env.CHROME_PROFILE_DIRECTORY;
-  try {
-    process.env.CHROME_USER_DATA_DIR = '~/Library/Application Support/Google/Chrome';
-    process.env.CHROME_PROFILE_DIRECTORY = 'Profile 1';
-    const cfg = getConfig();
-    assert.equal(cfg.browserProfileDir, path.join(os.homedir(), 'Library/Application Support/Google/Chrome'));
-    assert.equal(cfg.browser.profileDirectory, 'Profile 1');
-  } finally {
-    if (prevDir === undefined) delete process.env.CHROME_USER_DATA_DIR;
-    else process.env.CHROME_USER_DATA_DIR = prevDir;
-    if (prevProfile === undefined) delete process.env.CHROME_PROFILE_DIRECTORY;
-    else process.env.CHROME_PROFILE_DIRECTORY = prevProfile;
-  }
-});
-
-test('Playwright fills Google Forms style DOM with aria-labelledby and ARIA radio/checkbox controls', async () => {
-  const browser = await chromium.launch({ headless: true });
-  try {
-    const context = await browser.newContext();
-    const page = await context.newPage();
-
-    await page.setContent(`
-      <html>
-        <body>
-          <form>
-            <div role="listitem">
-              <div id="c1">Record ashish@example.com as the email to be included with my response</div>
-              <div id="cbEmail" role="checkbox" aria-checked="false" aria-labelledby="c1" style="width:20px;height:20px;"
-                   onclick="this.setAttribute('aria-checked', this.getAttribute('aria-checked')==='true'?'false':'true')"></div>
-            </div>
-            <div role="listitem">
-              <div id="qName" role="heading"><span>Name</span><span> *</span></div>
-              <div class="input-wrapper"><input id="inName" type="text" aria-labelledby="qName" /></div>
-            </div>
-            <div role="listitem">
-              <div id="qPhone" role="heading">Contact Number *</div>
-              <div class="input-wrapper"><input id="inPhone" type="text" aria-labelledby="qPhone" /></div>
-            </div>
-            <div role="listitem">
-              <div id="qLinkedin" role="heading">LinkedIn Profile</div>
-              <div class="input-wrapper"><input id="inLinkedin" type="text" aria-labelledby="qLinkedin" /></div>
-            </div>
-            <div role="listitem">
-              <div id="qNotice" role="heading">Notice Period</div>
-              <div class="input-wrapper"><input id="inNotice" type="text" aria-labelledby="qNotice" /></div>
-            </div>
-            <div role="listitem">
-              <div id="qSponsor" role="heading">Will you require visa sponsorship?</div>
-              <div role="radiogroup" aria-labelledby="qSponsor">
-                <div id="rYes" role="radio" aria-label="Yes" aria-checked="false" style="width:20px;height:20px;"
-                     onclick="this.setAttribute('aria-checked','true')">Yes</div>
-                <div id="rNo" role="radio" aria-label="No" aria-checked="false" style="width:20px;height:20px;"
-                     onclick="this.setAttribute('aria-checked','true')">No</div>
-              </div>
-            </div>
-          </form>
-        </body>
-      </html>
-    `);
-
-    const filled = await fillApplicationFormOnPage(page, {
-      profile: {
-        basics: {
-          fullName: 'Ashish Mane',
-          email: 'ashish@example.com',
-          phone: '+91-9876543210',
-          linkedin: 'https://linkedin.com/in/ashishmane',
-        },
-        applicationAnswers: {
-          requireSponsorship: 'No',
-          noticePeriod: 'Immediate / 15 days',
-        },
-      },
-      resumePdfPath: '',
-      coverNote: 'Built React Native and Node.js apps.',
-      job: { company: 'Cognitionteam', title: 'Fullstack Developer' },
-      llm: { complete: async () => '' },
-    });
-
-    assert.equal(await page.locator('#inName').inputValue(), 'Ashish Mane');
-    assert.equal(await page.locator('#inPhone').inputValue(), '+91-9876543210');
-    assert.equal(await page.locator('#inLinkedin').inputValue(), 'https://linkedin.com/in/ashishmane');
-    assert.equal(await page.locator('#inNotice').inputValue(), 'Immediate / 15 days');
-    assert.equal(await page.locator('#cbEmail').getAttribute('aria-checked'), 'true');
-    assert.equal(await page.locator('#rNo').getAttribute('aria-checked'), 'true');
-    assert.ok(filled.length >= 6);
-  } finally {
-    await browser.close();
-  }
 });
 
 test('Universal job matcher scores Great/Okay/Bad fit across tech, non-tech, and government notifications', () => {
@@ -616,6 +464,254 @@ test('Auth (Gmail + Mobile OTP), DB resume versioning, preferences persistence, 
     else process.env.DATABASE_URL = prevDbUrl;
     if (prevSqlite === undefined) delete process.env.SQLITE_PATH;
     else process.env.SQLITE_PATH = prevSqlite;
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Job matcher blocks US-only jobs for India candidates, rejects Graphic Designer for software resumes, and enforces strict years of experience', () => {
+  const softwareProfile = {
+    basics: {
+      fullName: 'Ashish Mane',
+      phone: '+91-9876543210',
+      location: 'Mumbai, India',
+      summary: 'Software developer building React Native and MERN stack web apps and REST APIs.',
+    },
+    skills: { core: ['React', 'React Native', 'Node.js', 'TypeScript', 'PostgreSQL', 'MongoDB'] },
+    experience: [
+      {
+        company: 'TechCorp',
+        title: 'Software Developer',
+        startDate: 'Jan 2025',
+        endDate: 'Present',
+        highlights: ['Built React Native mobile features and Node.js REST APIs with PostgreSQL.'],
+      },
+    ],
+    projects: [{ name: 'ShopApp', tech: ['React', 'Node.js'], description: 'Full stack e-commerce app.' }],
+    education: [{ institution: 'Mumbai University', degree: 'B.E. Electronics', graduationDate: '2024' }],
+  };
+
+  const cand = buildCandidateContext(softwareProfile, { experienceYears: 1 });
+  assert.equal(cand.country.id, 'india');
+  assert.ok(cand.fieldProfile.activeFields.has('software_engineering'));
+  assert.equal(cand.fieldProfile.activeFields.has('graphic_creative_design'), false);
+
+  const usOnlyDev = scoreJobAgainstCandidate(
+    {
+      sourceType: 'private',
+      title: 'Junior Full Stack Developer (React, Node.js)',
+      company: 'USStartup',
+      location: 'USA',
+      jdText: 'Must be authorized to work in the United States. 1+ yrs React, Node.js, TypeScript.',
+    },
+    cand
+  );
+  assert.equal(usOnlyDev.locationMatch.status, 'Mismatch');
+  assert.equal(usOnlyDev.fitTier, 'Bad Fit');
+
+  const graphicDesigner = scoreJobAgainstCandidate(
+    {
+      sourceType: 'private',
+      title: 'Graphic Designer',
+      company: 'BrandStudio',
+      location: 'Worldwide',
+      jdText: 'Create visual branding, typography, Adobe Photoshop, Illustrator, and digital product layouts.',
+    },
+    cand
+  );
+  assert.equal(graphicDesigner.fieldMatch.status, 'Mismatch');
+  assert.equal(graphicDesigner.fitTier, 'Bad Fit');
+
+  const threeYearRole = scoreJobAgainstCandidate(
+    {
+      sourceType: 'private',
+      title: 'Full Stack Developer',
+      company: 'GlobalSaaS',
+      location: 'Worldwide',
+      jdText: 'Requires 3+ yrs experience in React, Node.js, TypeScript, and PostgreSQL.',
+    },
+    cand
+  );
+  assert.equal(threeYearRole.experienceMatch.status, 'Under-experienced');
+  assert.equal(threeYearRole.fitTier, 'Bad Fit');
+
+  const fiveYearSenior = scoreJobAgainstCandidate(
+    {
+      sourceType: 'private',
+      title: 'Senior Full Stack Engineer',
+      company: 'GlobalSaaS',
+      location: 'India',
+      jdText: 'Looking for 5+ years of experience in React, Node.js, TypeScript.',
+    },
+    cand
+  );
+  assert.equal(fiveYearSenior.fitTier, 'Bad Fit');
+
+  const oneYearGreat = scoreJobAgainstCandidate(
+    {
+      sourceType: 'private',
+      title: 'Full Stack Developer (React / Node.js)',
+      company: 'IndiaTech',
+      location: 'India',
+      jdText: '1-2 yrs experience building React, Node.js, TypeScript, and PostgreSQL applications.',
+    },
+    cand
+  );
+  assert.equal(oneYearGreat.locationMatch.status, 'Matched');
+  assert.equal(oneYearGreat.experienceMatch.status, 'Matched');
+  assert.equal(oneYearGreat.fitTier, 'Great Fit');
+});
+
+test('RAG chunks, embeds, retrieves top-k profile evidence, and augments tailor prompt', async () => {
+  const chunks = chunkProfileForRag(sampleProfile);
+  assert.ok(chunks.length >= 4);
+
+  const embedded = await embedTextsWithFallback(
+    chunks.map((c) => c.content),
+    { forceLocal: true }
+  );
+  const indexedChunks = chunks.map((c, idx) => ({
+    ...c,
+    docType: 'resume',
+    docId: 'sample',
+    embeddingProvider: embedded.provider,
+    embeddingModel: embedded.model,
+    embedding: embedded.vectors[idx],
+  }));
+
+  const ret = await retrieveRelevantContext({
+    queryText: 'Backend engineer with PostgreSQL, Redis, Node.js, and queue latency optimization experience',
+    chunksOverride: indexedChunks,
+    topK: 3,
+  });
+  assert.equal(ret.results.length, 3);
+  assert.ok(ret.results[0].similarity > 0.15);
+
+  const ragSim = scoreJobRagSimilarity(
+    {
+      title: 'Backend Node.js Engineer',
+      jdText: 'Need Node.js, TypeScript, PostgreSQL, Redis caching, and distributed queues.',
+    },
+    indexedChunks
+  );
+  assert.ok(ragSim.ragScore > 20);
+  assert.ok(ragSim.topChunks.length >= 1);
+
+  let capturedPrompt = '';
+  const mockLlm = {
+    provider: 'mock',
+    async embedBatch(texts) {
+      return texts.map((_, idx) => [idx + 1, 0.5, 0.25, 0.125]);
+    },
+    async completeJson({ system, prompt }) {
+      capturedPrompt = prompt;
+      if (system.includes('Extract concise hiring requirements')) {
+        return {
+          roleSummary: 'Backend API engineer',
+          requiredKeywords: ['Node.js', 'PostgreSQL', 'Redis'],
+          preferredKeywords: [],
+          topPriorities: ['Scale Node.js APIs'],
+        };
+      }
+      return {
+        summary: 'Backend engineer experienced in Node.js, PostgreSQL, and Redis caching.',
+        skills: sampleProfile.skills,
+        experience: sampleProfile.experience,
+        projects: sampleProfile.projects,
+        coverNote: 'Built Node.js APIs backed by PostgreSQL and Redis.',
+      };
+    },
+  };
+
+  const tailored = await tailorResumeForJob({
+    profile: sampleProfile,
+    job: {
+      title: 'Backend Engineer',
+      company: 'AcmeTech',
+      jdText: 'Build Node.js APIs with PostgreSQL and Redis.',
+    },
+    llm: mockLlm,
+    allowFallback: false,
+  });
+
+  assert.equal(tailored.ragContext.enabled, true);
+  assert.equal(tailored.ragContext.usedRemoteEmbeddings, true);
+  assert.ok(tailored.ragContext.retrievedChunks.length >= 1);
+  assert.ok(capturedPrompt.includes('Top Retrieved Resume Evidence Chunks (RAG Vector Similarity):'));
+});
+
+test('Backend /api/rag/index, /api/rag/stats, and /api/rag/query persist and retrieve vectors cleanly', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'volatile-rag-'));
+  const prevDbUrl = process.env.DATABASE_URL;
+  const prevSqlite = process.env.SQLITE_PATH;
+  const prevOtpMode = process.env.OTP_DELIVERY_MODE;
+  delete process.env.DATABASE_URL;
+  process.env.SQLITE_PATH = path.join(tmpDir, 'rag.db');
+  process.env.OTP_DELIVERY_MODE = 'dev';
+
+  await closeDb();
+  const server = createServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  try {
+    // Authenticate a dedicated test user so local workspace profile.json is untouched
+    const otpReq = await fetch(`${baseUrl}/api/auth/otp/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ channel: 'email', target: 'ragtest@gmail.com' }),
+    });
+    const otpData = await otpReq.json();
+    const otpVer = await fetch(`${baseUrl}/api/auth/otp/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ channel: 'email', target: 'ragtest@gmail.com', code: otpData.devOtp }),
+    });
+    assert.equal(otpVer.status, 200);
+    const cookieHeader = (otpVer.headers.get('set-cookie') || '').split(';')[0];
+    assert.ok(cookieHeader.includes('volatile_session='));
+
+    // Save profile (automatically indexes RAG chunks)
+    const saveRes = await fetch(`${baseUrl}/api/profile`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieHeader },
+      body: JSON.stringify(sampleProfile),
+    });
+    assert.equal(saveRes.status, 200);
+    const saveData = await saveRes.json();
+    assert.equal(saveData.saved, true);
+    assert.ok(saveData.ragIndex.indexedCount >= 4);
+
+    // Explicit re-index + stats check
+    const idxRes = await fetch(`${baseUrl}/api/rag/index`, { method: 'POST', headers: { Cookie: cookieHeader } });
+    assert.equal(idxRes.status, 200);
+    const idxData = await idxRes.json();
+    assert.ok(idxData.stats.totalChunks >= 4);
+
+    const statsRes = await fetch(`${baseUrl}/api/rag/stats`, { headers: { Cookie: cookieHeader } });
+    const statsData = await statsRes.json();
+    assert.ok(statsData.byType.resume >= 4);
+
+    // Semantic RAG query
+    const queryRes = await fetch(`${baseUrl}/api/rag/query`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieHeader },
+      body: JSON.stringify({ query: 'Node.js PostgreSQL Redis microservices', topK: 3 }),
+    });
+    assert.equal(queryRes.status, 200);
+    const queryData = await queryRes.json();
+    assert.ok(queryData.answer.length > 20);
+    assert.equal(queryData.retrieved.results.length, 3);
+    assert.ok(queryData.retrieved.results[0].similarity > 0);
+  } finally {
+    await closeDb();
+    if (prevDbUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = prevDbUrl;
+    if (prevSqlite === undefined) delete process.env.SQLITE_PATH;
+    else process.env.SQLITE_PATH = prevSqlite;
+    if (prevOtpMode === undefined) delete process.env.OTP_DELIVERY_MODE;
+    else process.env.OTP_DELIVERY_MODE = prevOtpMode;
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

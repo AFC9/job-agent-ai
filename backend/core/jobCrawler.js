@@ -171,9 +171,9 @@ export function parseRssJobsXml(xml, { sourceName, sourceType }) {
 }
 
 async function fetchRemotiveJobs(queries) {
-  const urls = ['https://remotive.com/api/remote-jobs?limit=40'];
+  const urls = ['https://remotive.com/api/remote-jobs?limit=60'];
   for (const q of queries.slice(0, 2)) {
-    urls.push(`https://remotive.com/api/remote-jobs?search=${encodeURIComponent(q)}&limit=25`);
+    urls.push(`https://remotive.com/api/remote-jobs?search=${encodeURIComponent(q)}&limit=30`);
   }
   const results = await Promise.allSettled(urls.map((u) => fetchWithTimeout(u, { asJson: true })));
   const jobs = [];
@@ -219,8 +219,14 @@ async function fetchArbeitnowJobs() {
   }));
 }
 
-async function fetchJobicyJobs(queries) {
-  const urls = ['https://jobicy.com/api/v2/remote-jobs?count=40'];
+async function fetchJobicyJobs(queries, candidate) {
+  const urls = [
+    'https://jobicy.com/api/v2/remote-jobs?count=40&geo=anywhere',
+    'https://jobicy.com/api/v2/remote-jobs?count=30',
+  ];
+  if (candidate?.country?.id === 'india') {
+    urls.push('https://jobicy.com/api/v2/remote-jobs?count=30&geo=apac');
+  }
   if (queries[0]) {
     urls.push(`https://jobicy.com/api/v2/remote-jobs?count=25&tag=${encodeURIComponent(queries[0])}`);
   }
@@ -250,7 +256,7 @@ async function fetchJobicyJobs(queries) {
 }
 
 async function fetchHimalayasJobs() {
-  const data = await fetchWithTimeout('https://himalayas.app/jobs/api?limit=40', { asJson: true });
+  const data = await fetchWithTimeout('https://himalayas.app/jobs/api?limit=80', { asJson: true });
   return (data?.jobs || []).map((j) => ({
     id: `himalayas-${Buffer.from(j.guid || j.applicationLink || j.title || '').toString('base64url').slice(0, 20)}`,
     source: 'Himalayas',
@@ -520,6 +526,8 @@ export async function crawlAndMatchJobs({
   query = '',
   boardUrls = [],
   minFit = 0,
+  includeForeignOnly = false,
+  includeUnrelatedFields = false,
   profilePath = null,
   profileOverride = null,
 } = {}) {
@@ -562,7 +570,7 @@ export async function crawlAndMatchJobs({
     tasks.push(
       { name: 'Remotive', type: 'private', run: () => fetchRemotiveJobs(queries) },
       { name: 'Arbeitnow', type: 'private', run: () => fetchArbeitnowJobs() },
-      { name: 'Jobicy', type: 'private', run: () => fetchJobicyJobs(queries) },
+      { name: 'Jobicy', type: 'private', run: () => fetchJobicyJobs(queries, candidate) },
       { name: 'Himalayas', type: 'private', run: () => fetchHimalayasJobs() },
       { name: 'RemoteOK', type: 'private', run: () => fetchRemoteOkJobs() },
       { name: 'WeWorkRemotely', type: 'private', run: () => fetchWeWorkRemotelyJobs() }
@@ -597,7 +605,22 @@ export async function crawlAndMatchJobs({
   }
 
   const uniqueJobs = deduplicateJobs(rawJobs);
-  const ranked = rankDiscoveredJobs(uniqueJobs, candidate).filter((j) => j.fitScore >= Number(minFit || 0));
+  const allRanked = rankDiscoveredJobs(uniqueJobs, candidate);
+
+  let filteredByLocation = 0;
+  let filteredByField = 0;
+
+  const ranked = allRanked.filter((j) => {
+    if (!includeForeignOnly && j.locationMatch?.status === 'Mismatch') {
+      filteredByLocation++;
+      return false;
+    }
+    if (!includeUnrelatedFields && j.fieldMatch?.status === 'Mismatch') {
+      filteredByField++;
+      return false;
+    }
+    return j.fitScore >= Number(minFit || 0);
+  });
 
   const counts = {
     total: ranked.length,
@@ -606,6 +629,8 @@ export async function crawlAndMatchJobs({
     badFit: ranked.filter((j) => j.fitTier === 'Bad Fit').length,
     privateJobs: ranked.filter((j) => j.sourceType === 'private').length,
     governmentJobs: ranked.filter((j) => j.sourceType === 'government').length,
+    filteredByLocation,
+    filteredByField,
   };
 
   const payload = {
@@ -618,6 +643,8 @@ export async function crawlAndMatchJobs({
       disciplines: candidate.qualifications.disciplines,
       yearsExperience: candidate.yearsExperience,
       location: candidate.location,
+      country: candidate.country?.label || '',
+      fields: candidate.fieldProfile?.activeFieldLabels || [],
     },
     counts,
     sources: sourceStatus,

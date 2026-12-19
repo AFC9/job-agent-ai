@@ -469,3 +469,105 @@ export async function listJobFeedback(userId) {
     createdAt: r.created_at,
   }));
 }
+
+export async function replaceRagChunks({ userId, docType, docId, chunks = [] }) {
+  const db = await getDb();
+  const uid = userId || (await ensureLocalDefaultUser()).id;
+  const now = new Date().toISOString();
+
+  await db.query(
+    'DELETE FROM rag_chunks WHERE user_id = $1 AND doc_type = $2 AND doc_id = $3',
+    [uid, docType, docId]
+  );
+
+  for (let i = 0; i < chunks.length; i++) {
+    const c = chunks[i];
+    const id = c.id || `rag_${crypto.randomUUID()}`;
+    const hash = c.contentHash || crypto.createHash('sha256').update(`${docType}:${docId}:${i}:${c.content}`).digest('hex').slice(0, 24);
+    await db.query(
+      `INSERT INTO rag_chunks (
+        id, user_id, doc_type, doc_id, section, chunk_index, content, content_hash,
+        embedding_provider, embedding_model, embedding_dim, embedding_json, metadata_json, created_at, updated_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+      [
+        id,
+        uid,
+        docType,
+        docId,
+        c.section || '',
+        Number(c.chunkIndex ?? i),
+        c.content || '',
+        hash,
+        c.embeddingProvider || 'local-hash',
+        c.embeddingModel || 'tfidf-hash-256',
+        Number(c.embeddingDim || (Array.isArray(c.embedding) ? c.embedding.length : 256)),
+        JSON.stringify(c.embedding || []),
+        JSON.stringify(c.metadata || {}),
+        now,
+        now,
+      ]
+    );
+  }
+
+  return chunks.length;
+}
+
+export async function listRagChunks({ userId, docTypes = null, docId = null } = {}) {
+  const db = await getDb();
+  const uid = userId || DEFAULT_LOCAL_USER_ID;
+  const res = await db.query(
+    'SELECT * FROM rag_chunks WHERE user_id = $1 ORDER BY doc_type, doc_id, chunk_index ASC',
+    [uid]
+  );
+  const typeSet = Array.isArray(docTypes) && docTypes.length ? new Set(docTypes) : null;
+  return res.rows
+    .filter((r) => (!typeSet || typeSet.has(r.doc_type)) && (!docId || r.doc_id === docId))
+    .map((r) => ({
+      id: r.id,
+      userId: r.user_id,
+      docType: r.doc_type,
+      docId: r.doc_id,
+      section: r.section,
+      chunkIndex: r.chunk_index,
+      content: r.content,
+      contentHash: r.content_hash,
+      embeddingProvider: r.embedding_provider,
+      embeddingModel: r.embedding_model,
+      embeddingDim: r.embedding_dim,
+      embedding: parseJsonCol(r.embedding_json, []),
+      metadata: parseJsonCol(r.metadata_json, {}),
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
+}
+
+export async function getRagStats(userId) {
+  const db = await getDb();
+  const uid = userId || DEFAULT_LOCAL_USER_ID;
+  const res = await db.query(
+    `SELECT doc_type, embedding_provider, embedding_model, COUNT(*) AS cnt, MAX(updated_at) AS last_updated
+     FROM rag_chunks
+     WHERE user_id = $1
+     GROUP BY doc_type, embedding_provider, embedding_model`,
+    [uid]
+  );
+  const byType = {};
+  let totalChunks = 0;
+  let lastUpdated = null;
+  const providers = new Set();
+  for (const row of res.rows) {
+    const count = Number(row.cnt || 0);
+    totalChunks += count;
+    byType[row.doc_type] = (byType[row.doc_type] || 0) + count;
+    if (row.embedding_provider) providers.add(`${row.embedding_provider}:${row.embedding_model}`);
+    if (row.last_updated && (!lastUpdated || row.last_updated > lastUpdated)) {
+      lastUpdated = row.last_updated;
+    }
+  }
+  return {
+    totalChunks,
+    byType,
+    providers: Array.from(providers),
+    lastUpdated,
+  };
+}

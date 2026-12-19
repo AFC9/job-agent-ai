@@ -25,7 +25,7 @@ function runSplash() {
   const steps = [
     { pct: 30, text: 'Loading candidate profile & qualifications...' },
     { pct: 68, text: 'Connecting Volatile private & government crawlers...' },
-    { pct: 100, text: 'Volatile ATS & Chrome Auto-Fill studio ready!' }
+    { pct: 100, text: 'Volatile ATS & Career Discovery studio ready!' }
   ];
   splash.classList.remove('hidden');
   bar.style.width = '10%';
@@ -106,6 +106,13 @@ async function refreshStatus() {
     dbBadge.innerHTML = `<span class="dot"></span><span>DB: ${escapeHtml(data.dbDialect.toUpperCase())}</span>`;
   }
 
+  const ragBadge = document.getElementById('ragBadge');
+  if (ragBadge) {
+    const chunks = data.ragStats?.totalChunks || 0;
+    ragBadge.innerHTML = `<span class="dot"></span><span>RAG: ${chunks} chunks</span>`;
+    ragBadge.className = chunks > 0 ? 'pill ok' : 'pill';
+  }
+
   const authBtn = document.getElementById('authBtn');
   const signedInBox = document.getElementById('signedInBox');
   const authFormsBox = document.getElementById('authFormsBox');
@@ -174,15 +181,6 @@ async function refreshStatus() {
   }
   if (!document.getElementById('prefFreeform').value && prefs.freeformPreferences) {
     document.getElementById('prefFreeform').value = prefs.freeformPreferences;
-  }
-
-  const cBadge = document.getElementById('chromeBadge');
-  if (data.chromeCdpReady) {
-    cBadge.innerHTML = '<span class="dot"></span><span>Chrome CDP: Connected</span>';
-    cBadge.className = 'pill ok';
-  } else {
-    cBadge.innerHTML = '<span class="dot"></span><span>Chrome CDP: Offline</span>';
-    cBadge.className = 'pill warn';
   }
 
   document.getElementById('llmBadge').innerHTML = `<span class="dot"></span><span>LLM: ${escapeHtml(data.llmProvider)}</span>`;
@@ -314,13 +312,6 @@ async function savePreferences() {
   }
 }
 
-async function launchChrome() {
-  const res = await fetch(API_BASE + '/api/chrome/launch', { method: 'POST' });
-  const data = await res.json();
-  showToast(data.message || data.error || 'Chrome launched');
-  setTimeout(refreshStatus, 1500);
-}
-
 async function uploadResume() {
   const fileInput = document.getElementById('resumeFile');
   const msg = document.getElementById('uploadMsg');
@@ -420,16 +411,13 @@ function renderApps(apps) {
   `).join('');
 }
 
-async function tailorJob(autoApplyAfter) {
+async function tailorJob() {
   const tBtn = document.getElementById('tailorBtn');
-  const aBtn = document.getElementById('tailorApplyBtn');
   const tIdle = tBtn.innerHTML;
-  const aIdle = aBtn.innerHTML;
   const msg = document.getElementById('tailorMsg');
   const loader = document.getElementById('tailorLoader');
 
   setButtonBusy(tBtn, true, tIdle, 'Tailoring...');
-  setButtonBusy(aBtn, true, aIdle, 'Working...');
   loader.classList.add('active');
   msg.textContent = 'Reading JD, tailoring resume for YOU, checking ATS & anti-slop...';
 
@@ -453,17 +441,12 @@ async function tailorJob(autoApplyAfter) {
       : 'Tailored with deterministic engine (configure .env for LLM rewriting).';
     showToast('Tailored resume & PDF ready!');
     refreshStatus();
-
-    if (autoApplyAfter) {
-      await openAndFill();
-    }
   } catch (e) {
     msg.textContent = 'Error: ' + e.message;
     showToast('Tailor error: ' + e.message);
   } finally {
     loader.classList.remove('active');
     setButtonBusy(tBtn, false, tIdle);
-    setButtonBusy(aBtn, false, aIdle);
   }
 }
 
@@ -489,6 +472,17 @@ function showReport(report) {
   document.getElementById('slopScore').textContent = report.antiSlop.slopScore;
   document.getElementById('pdfLink').href = API_BASE + '/api/pdf/' + encodeURIComponent(report.jobId);
 
+  const applyLinkBtn = document.getElementById('applyLinkBtn');
+  const directApplyUrl = report.job?.applyUrl || report.job?.jdUrl || '';
+  if (applyLinkBtn) {
+    if (directApplyUrl) {
+      applyLinkBtn.href = directApplyUrl;
+      applyLinkBtn.style.display = 'inline-block';
+    } else {
+      applyLinkBtn.style.display = 'none';
+    }
+  }
+
   document.getElementById('matchedTags').innerHTML =
     (report.finalAts.matchedInResume || []).map(k => `<span class="tag good">${escapeHtml(k)}</span>`).join('') || '<span class="tag">None</span>';
   document.getElementById('gapTags').innerHTML =
@@ -498,6 +492,15 @@ function showReport(report) {
     ? report.antiSlop.findings.map(f => `<div>• [${f.severity}] ${escapeHtml(f.location)}: ${escapeHtml(f.message)}</div>`).join('')
     : 'Clean! Zero AI-slop clichés or ungrounded claims detected.';
 
+  const ragEl = document.getElementById('ragFindings');
+  if (ragEl) {
+    const ragChunks = report.ragContext?.retrievedChunks || [];
+    ragEl.innerHTML = ragChunks.length
+      ? `<div><span class="tag">${escapeHtml(report.ragContext.provider || 'local-hash')} • ${escapeHtml(report.ragContext.model || '')}</span></div>` +
+        ragChunks.map(c => `<div>• [${escapeHtml(c.section)} • ${Math.round((c.similarity || 0) * 100)}% sim] ${escapeHtml(String(c.content || '').replace(/\s+/g, ' ').slice(0, 170))}</div>`).join('')
+      : 'Indexed profile used directly.';
+  }
+
   const r = report.tailoredResume;
   const lines = [
     `NAME: ${r.basics?.fullName || ''} (${r.basics?.email || ''})\n`,
@@ -506,46 +509,6 @@ function showReport(report) {
     ...r.experience.map(e => `${e.title} @ ${e.company}\n` + (e.highlights || []).map(h => `  • ${h}`).join('\n'))
   ];
   document.getElementById('resumePreview').textContent = lines.join('\n');
-}
-
-async function openAndFill() {
-  if (!currentReport) return;
-  const msg = document.getElementById('applyMsg');
-  const loader = document.getElementById('applyLoader');
-  const btn = document.getElementById('applyBtn');
-  const idle = btn.innerHTML;
-  const jdUrl = document.getElementById('jdUrl').value.trim() || currentReport.job?.jdUrl || '';
-  const applyUrl = document.getElementById('applyUrl').value.trim() || currentReport.job?.applyUrl || '';
-  if (!jdUrl && !applyUrl) {
-    msg.textContent = 'Enter a Job Description URL or Application Form URL first.';
-    return;
-  }
-
-  setButtonBusy(btn, true, idle, 'Opening Chrome...');
-  loader.classList.add('active');
-  msg.textContent = applyUrl
-    ? 'Opening Application Form URL in Chrome tab & filling fields...'
-    : 'Opening JD link in Chrome tab, scanning for Apply button, and filling fields...';
-
-  try {
-    const res = await fetch(API_BASE + '/api/apply', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ jobId: currentReport.jobId, jdUrl, applyUrl })
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      msg.textContent = 'Error: ' + data.error;
-      showToast('Auto-fill error: ' + data.error);
-      return;
-    }
-    msg.textContent = `[${data.browserMode}] ${data.clickedApply ? `Clicked "${data.clickedApply}". ` : ''}${data.note}`;
-    showToast(data.note);
-    refreshStatus();
-  } finally {
-    loader.classList.remove('active');
-    setButtonBusy(btn, false, idle);
-  }
 }
 
 async function markStatus(jobId, status) {
@@ -593,13 +556,18 @@ async function crawlJobs() {
         location: document.getElementById('dLocation').value.trim(),
         freeformPreferences: document.getElementById('prefFreeform').value.trim(),
         boardUrls: document.getElementById('dBoards').value.trim(),
+        includeForeignOnly: document.getElementById('chkIncludeForeign')?.checked || false,
+        includeUnrelatedFields: document.getElementById('chkIncludeAllFields')?.checked || false,
       })
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Discovery failed');
     renderDiscoveryPayload(data);
     const okSources = (data.sources || []).filter(s => s.ok).map(s => `${s.name}(${s.count})`).join(', ');
-    msg.textContent = `Crawled ${data.counts.total} openings. Sources: ${okSources}`;
+    const filteredNote = (data.counts.filteredByLocation || data.counts.filteredByField)
+      ? ` Filtered out ${data.counts.filteredByLocation || 0} foreign-only & ${data.counts.filteredByField || 0} off-field jobs.`
+      : '';
+    msg.textContent = `Showing ${data.counts.total} matching openings.${filteredNote} Sources: ${okSources}`;
     showToast(`Found ${data.counts.greatFit} Great Fit & ${data.counts.governmentJobs} Govt openings!`);
   } catch (e) {
     msg.textContent = 'Error: ' + e.message;
@@ -703,8 +671,7 @@ function renderDiscoveredJobs() {
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <a href="${escapeHtml(applyHref)}" target="_blank" rel="noopener" style="text-decoration:none;"><button type="button" class="secondary" style="margin-top:6px;">Open Application Link</button></a>
           ${j.notificationUrl && j.notificationUrl !== applyHref ? `<a href="${escapeHtml(j.notificationUrl)}" target="_blank" rel="noopener" style="text-decoration:none;"><button type="button" class="secondary" style="margin-top:6px;">View Notification</button></a>` : ''}
-          <button type="button" style="margin-top:6px;" onclick="useDiscoveredJob(${realIdx}, false)">Tailor Resume</button>
-          <button type="button" class="good" style="margin-top:6px;" onclick="useDiscoveredJob(${realIdx}, true)">Tailor &amp; Auto-Apply</button>
+          <button type="button" style="margin-top:6px;" onclick="useDiscoveredJob(${realIdx})">Tailor Resume</button>
           <button type="button" class="secondary" style="margin-top:6px;padding:6px 10px;font-size:12px;" onclick="sendJobFeedback(${realIdx}, 'great')">Relevant (ML+)</button>
           <button type="button" class="secondary" style="margin-top:6px;padding:6px 10px;font-size:12px;" onclick="sendJobFeedback(${realIdx}, 'bad')">Not Fit (ML-)</button>
         </div>
@@ -739,7 +706,7 @@ async function sendJobFeedback(idx, label) {
   }
 }
 
-async function useDiscoveredJob(idx, autoApply) {
+async function useDiscoveredJob(idx) {
   const j = discoveredJobs[idx];
   if (!j) return;
   document.getElementById('jdUrl').value = j.jdUrl || '';
@@ -748,7 +715,47 @@ async function useDiscoveredJob(idx, autoApply) {
   document.getElementById('title').value = j.title || '';
   document.getElementById('jdText').value = j.jdText || '';
   document.getElementById('jdUrl').scrollIntoView({ behavior: 'smooth', block: 'center' });
-  await tailorJob(autoApply);
+  await tailorJob();
+}
+
+async function runRagIndex() {
+  const out = document.getElementById('ragQueryOutput');
+  out.textContent = 'Indexing resume chunks into RAG vector store...';
+  try {
+    const res = await fetch(API_BASE + '/api/rag/index', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'RAG index failed');
+    out.textContent = `Indexed ${data.indexedCount} vector chunks using ${data.provider} (${data.model}).`;
+    showToast(`RAG indexed ${data.indexedCount} chunks!`);
+    refreshStatus();
+  } catch (e) {
+    out.textContent = 'Error: ' + e.message;
+  }
+}
+
+async function runRagQuery() {
+  const q = (document.getElementById('ragQueryInput').value || '').trim();
+  const out = document.getElementById('ragQueryOutput');
+  if (!q) {
+    out.textContent = 'Enter a question or skill query first.';
+    return;
+  }
+  out.textContent = 'Retrieving relevant chunks & generating grounded answer...';
+  try {
+    const res = await fetch(API_BASE + '/api/rag/query', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: q, topK: 5 })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'RAG query failed');
+    const cites = (data.retrieved?.results || [])
+      .map(r => `[${r.section} • ${Math.round(r.similarity * 100)}%]`)
+      .join(' ');
+    out.textContent = `${data.answer}\n\nRetrieved Chunks (${data.retrieved?.provider}): ${cites}`;
+  } catch (e) {
+    out.textContent = 'Error: ' + e.message;
+  }
 }
 
 function escapeHtml(s) {

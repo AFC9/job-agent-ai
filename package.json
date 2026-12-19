@@ -1,7 +1,7 @@
 {
   "name": "job-apply-agent",
   "version": "1.0.0",
-  "description": "Local AI job application agent with ATS keyword optimization, anti-AI-slop resume tailoring, PDF generation, and human-in-the-loop Playwright form filling.",
+  "description": "Volatile — Local AI job & government notification crawler, ATS matcher, anti-AI-slop resume tailor, and PDF generator.",
   "type": "module",
   "main": "backend/cli.js",
   "scripts": {
@@ -9,7 +9,6 @@
     "ui": "node backend/server.js",
     "backend": "node backend/server.js",
     "migrate": "node backend/db/migrate.js",
-    "chrome": "node backend/cli.js launch-chrome",
     "test": "node --test test/*.test.js"
   },
   "keywords": [

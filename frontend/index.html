@@ -50,7 +50,7 @@
         </div>
         <div>
           <h1>Volatile</h1>
-          <span>AI Career Tailor • Govt &amp; Private Crawler • Auto-Fill</span>
+          <span>AI Career Tailor • Govt &amp; Private Crawler • ATS PDF</span>
         </div>
       </a>
 
@@ -64,10 +64,9 @@
       <div class="status-row">
         <div id="profileBadge" class="pill warn"><span class="dot"></span><span>No resume stored</span></div>
         <div id="dbBadge" class="pill ok"><span class="dot"></span><span>DB: Ready</span></div>
-        <div id="chromeBadge" class="pill warn"><span class="dot"></span><span>Chrome CDP: Offline</span></div>
+        <div id="ragBadge" class="pill"><span class="dot"></span><span>RAG: 0 chunks</span></div>
         <div id="llmBadge" class="pill"><span class="dot"></span><span>LLM: ...</span></div>
         <button id="authBtn" type="button" style="margin:0;min-height:32px;padding:5px 12px;font-size:12px;" onclick="openAuthModal()">Sign In (Gmail / OTP)</button>
-        <button type="button" class="secondary" style="margin:0;min-height:32px;padding:5px 11px;font-size:12px;" onclick="launchChrome()">Launch Chrome</button>
         <button type="button" class="secondary" style="margin:0;min-height:32px;padding:5px 10px;font-size:12px;" onclick="replaySplash()" title="Replay Splash Screen">Splash</button>
       </div>
     </div>
@@ -81,9 +80,9 @@
           <svg width="16" height="16" viewBox="0 0 128 128" fill="none"><rect x="4" y="4" width="120" height="120" rx="28" fill="#050914" stroke="#38bdf8" stroke-width="6"/><path d="M26 30L46 30L64 78L54 100L26 30Z" fill="#38bdf8"/><path d="M102 30L82 30L54 100L72 100L102 30Z" fill="#a855f7"/></svg>
           Volatile AI • All Fields • Private Sector + Govt Notifications
         </div>
-        <h2>Volatile Crawls, Matches &amp; Auto-Fills Every Application.</h2>
+        <h2>Volatile Crawls, Matches &amp; Tailors Every Application.</h2>
         <p>
-          Upload your resume or enter your skills, experience, and qualifications once. <strong>Volatile</strong> crawls live job boards and Government job notifications, grades every opening as <strong>Great Fit</strong>, <strong>Okay Fit</strong>, or <strong>Bad Fit</strong>, hands you direct apply links, tailors anti-slop PDFs, and fills forms in your Chrome profile.
+          Upload your resume or enter your skills, experience, and qualifications once. <strong>Volatile</strong> crawls live job boards and Government job notifications matched to your country and field, grades every opening as <strong>Great Fit</strong>, <strong>Okay Fit</strong>, or <strong>Bad Fit</strong>, hands you direct apply links, and tailors anti-slop ATS PDFs.
         </p>
         <div class="sticker-strip">
           <span class="sticker-pill">
@@ -99,8 +98,8 @@
             Zero-Slop ATS Guard
           </span>
           <span class="sticker-pill">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2.2"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-            1-Click Chrome Auto-Fill
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2.2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>
+            ATS PDF &amp; Direct Apply Links
           </span>
         </div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
@@ -234,6 +233,17 @@
         <textarea id="prefFreeform" style="min-height:82px;" placeholder="e.g. Remote or Bangalore hybrid, min 12 LPA, prefer React/Node product startups or Central PSU engineering exams, no night shifts, avoid PHP"></textarea>
       </div>
 
+      <div style="display:flex;gap:18px;flex-wrap:wrap;margin-top:8px;font-size:12.5px;color:#cbd5e1;">
+        <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer;">
+          <input id="chkIncludeForeign" type="checkbox" style="width:auto;" />
+          Include US-only / foreign-restricted jobs
+        </label>
+        <label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer;">
+          <input id="chkIncludeAllFields" type="checkbox" style="width:auto;" />
+          Include unrelated fields (e.g. Graphic Design, Sales)
+        </label>
+      </div>
+
       <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:4px;">
         <button id="crawlBtn" type="button" class="good" onclick="crawlJobs()">Crawl Jobs &amp; Govt Notifications</button>
         <button id="savePrefsBtn" type="button" class="secondary" onclick="savePreferences()">Save Preferences</button>
@@ -304,8 +314,7 @@
         <textarea id="jdText" placeholder="Paste the job description here if the site blocks scraping..."></textarea>
 
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
-          <button id="tailorBtn" onclick="tailorJob(false)">Tailor Resume Only</button>
-          <button id="tailorApplyBtn" class="good" onclick="tailorJob(true)">Tailor &amp; Auto-Apply in New Chrome Tab</button>
+          <button id="tailorBtn" class="good" onclick="tailorJob()">Tailor Resume &amp; Build ATS PDF</button>
         </div>
 
         <div id="tailorLoader" class="loader-box">
@@ -336,7 +345,7 @@
         </div>
 
         <div id="reportEmpty" class="hint" style="font-size:13.5px;padding:18px;border:1px dashed var(--border);border-radius:12px;">
-          Upload your resume or pick a crawled job in Step 02, then click <strong>Tailor Resume</strong> or <strong>Tailor &amp; Auto-Apply</strong>.
+          Upload your resume or pick a crawled job in Step 02, then click <strong>Tailor Resume</strong>.
         </div>
 
         <div id="reportBox" style="display:none;">
@@ -349,18 +358,23 @@
           <div style="font-size:13px;margin-bottom:10px;"><strong>Matched ATS Keywords:</strong><div id="matchedTags"></div></div>
           <div style="font-size:13px;margin-bottom:10px;"><strong>True Profile Gaps (not fabricated):</strong><div id="gapTags"></div></div>
           <div style="font-size:13px;margin-bottom:10px;"><strong>Anti-Slop Findings:</strong><div id="slopFindings" style="color:var(--muted);margin-top:4px;"></div></div>
+          <div style="font-size:13px;margin-bottom:10px;"><strong>RAG Retrieved Resume Evidence:</strong><div id="ragFindings" style="color:var(--muted);margin-top:4px;"></div></div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;">
-            <a id="pdfLink" href="#" target="_blank" style="text-decoration:none;"><button type="button" class="secondary">Open Tailored PDF</button></a>
-            <button id="applyBtn" type="button" class="good" onclick="openAndFill()">Open New Chrome Tab &amp; Auto-Fill</button>
+            <a id="pdfLink" href="#" target="_blank" style="text-decoration:none;"><button type="button" class="good">Open Tailored PDF</button></a>
+            <a id="applyLinkBtn" href="#" target="_blank" rel="noopener" style="text-decoration:none;display:none;"><button type="button" class="secondary">Open Application Link</button></a>
           </div>
-          <div id="applyLoader" class="loader-box">
-            <div class="orbit-loader"></div>
-            <div>
-              <strong style="font-size:13px;">Opening Chrome tab &amp; filling application fields...</strong>
-              <div class="hint" style="margin-top:2px;">Attaching to your Chrome profile and uploading resume if supported.</div>
-            </div>
+        </div>
+
+        <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+            <strong style="font-size:13.5px;">RAG Vector Search &amp; Resume Q&amp;A</strong>
+            <button type="button" class="secondary" style="margin:0;min-height:30px;padding:4px 10px;font-size:12px;" onclick="runRagIndex()">Re-index Resume Vectors</button>
           </div>
-          <div id="applyMsg" class="hint"></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <input id="ragQueryInput" style="flex:1;min-width:200px;" placeholder="Ask your resume &amp; job index (e.g. React Native AWS S3 production experience)" />
+            <button type="button" style="margin:0;" onclick="runRagQuery()">Ask RAG</button>
+          </div>
+          <div id="ragQueryOutput" class="hint" style="margin-top:8px;white-space:pre-wrap;"></div>
         </div>
       </section>
     </div>

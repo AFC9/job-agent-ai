@@ -4,8 +4,7 @@ import { getConfig } from './config.js';
 import { runTailorPipeline } from './core/pipeline.js';
 import { crawlAndMatchJobs } from './core/jobCrawler.js';
 import { parseUploadedResume } from './core/resumeParser.js';
-import { ensureDir, loadApplications, loadProfile, readJson, saveApplicationRecord, writeJson } from './core/store.js';
-import { launchAssistedApplication, launchChromeWithCdp } from './browser/applicator.js';
+import { ensureDir, loadApplications, readJson, writeJson } from './core/store.js';
 
 function parseArgs(argv) {
   const [command = 'help', ...rest] = argv;
@@ -36,15 +35,12 @@ Volatile — Local AI Job Apply Agent (CLI)
 Commands:
   init                                  Create .env config file
   import-resume <resume.pdf|docx|txt>   Parse your real resume into data/profile.json
-  launch-chrome                         Launch Google Chrome with CDP (port 9222) so the agent opens new tabs in your logged-in Chrome window
   discover [--type all|private|govt] [--skills "React,Python"] [--qual "B.Tech"] [--exp 2] [--query "engineer"] [--board <url>]
                                         Crawl private job boards & govt notifications, rank Great/Okay/Bad Fit with apply links
   tailor --jd-url <url> [--apply-url <url>]
                                         Fetch JD, tailor anti-slop resume for YOU, check ATS, generate PDF
   tailor --file <jd.txt> --company <c> --title <t> [--apply-url <url>]
                                         Tailor from a local JD text file
-  apply [--jd-url <url>] [--apply-url <url>] [--file <jd.txt>] [--company <c>] [--title <t>]
-                                        Tailor resume + open new Chrome tab, scan/click Apply if needed, and pre-fill form
   batch --file <jobs.json> [--min-fit 50]
                                         Tailor & rank multiple jobs from a JSON array
   status                                Show all tailored/applied jobs from data/applications.json
@@ -89,17 +85,6 @@ async function cmdImportResume(flags, positional) {
   console.log(`Saved to ${cfg.profilePath}`);
 }
 
-async function cmdLaunchChrome() {
-  const cfg = getConfig();
-  const result = await launchChromeWithCdp(cfg);
-  if (result.alreadyRunning) {
-    console.log(`Google Chrome CDP is already active on ${result.cdpUrl}.`);
-  } else {
-    console.log(`Launched Google Chrome (${result.userDataDir}) with remote debugging on ${result.cdpUrl}`);
-    console.log('Sign in to Google/LinkedIn once in that Chrome window—all applications will open as new tabs there.');
-  }
-}
-
 async function cmdTailor(flags) {
   const jdText = flags.file ? fs.readFileSync(path.resolve(flags.file), 'utf8') : '';
   const report = await runTailorPipeline({
@@ -112,49 +97,6 @@ async function cmdTailor(flags) {
 
   printReportSummary(report);
   return report;
-}
-
-async function cmdApply(flags) {
-  const jdUrl = flags['jd-url'] || flags.url || '';
-  const applyUrl = flags['apply-url'] || '';
-
-  if (!jdUrl && !applyUrl && !flags.report) {
-    throw new Error('Provide --jd-url <url>, --apply-url <url>, or --report <path/to/report.json>.');
-  }
-
-  let report;
-  if (flags.report) {
-    report = readJson(path.resolve(flags.report));
-  } else {
-    const jdText = flags.file ? fs.readFileSync(path.resolve(flags.file), 'utf8') : '';
-    report = await runTailorPipeline({
-      jdUrl,
-      applyUrl,
-      jdText,
-      company: flags.company || '',
-      title: flags.title || '',
-    });
-    printReportSummary(report);
-  }
-
-  const profile = loadProfile();
-  const outcome = await launchAssistedApplication({
-    jdUrl: jdUrl || report.job?.jdUrl || '',
-    applyUrl: applyUrl || report.job?.applyUrl || '',
-    profile,
-    resumePdfPath: report.files.pdfPath,
-    coverNote: report.coverNote,
-    job: report.job,
-    interactiveWait: true,
-  });
-
-  saveApplicationRecord({
-    jobId: report.jobId,
-    status: outcome.status || 'drafted',
-    appliedAt: outcome.status === 'applied' ? new Date().toISOString() : undefined,
-  });
-
-  console.log(`Saved application status "${outcome.status}" for ${report.job.company} (${report.job.title}).`);
 }
 
 async function cmdBatch(flags) {
@@ -238,9 +180,14 @@ async function cmdDiscover(flags) {
     query: flags.query || '',
     boardUrls: flags.board ? [flags.board] : [],
     minFit: Number(flags['min-fit'] || 0),
+    includeForeignOnly: Boolean(flags['include-foreign']),
+    includeUnrelatedFields: Boolean(flags['all-fields']),
   });
 
-  console.log(`\nCrawled ${result.counts.total} jobs (Great Fit: ${result.counts.greatFit}, Okay Fit: ${result.counts.okayFit}, Bad Fit: ${result.counts.badFit})`);
+  console.log(`\nCrawled ${result.counts.total} matching jobs (Great Fit: ${result.counts.greatFit}, Okay Fit: ${result.counts.okayFit}, Bad Fit: ${result.counts.badFit})`);
+  if (result.counts.filteredByLocation || result.counts.filteredByField) {
+    console.log(`Filtered out: ${result.counts.filteredByLocation} incompatible-country/US-only, ${result.counts.filteredByField} unrelated-field openings.`);
+  }
   console.log(`Sources: ${result.sources.map((s) => `${s.name}:${s.ok ? s.count : 'err'}`).join(', ')}\n`);
 
   console.table(
@@ -260,10 +207,8 @@ async function main() {
   try {
     if (command === 'init') await cmdInit();
     else if (command === 'import-resume') await cmdImportResume(flags, positional);
-    else if (command === 'launch-chrome') await cmdLaunchChrome();
     else if (command === 'discover') await cmdDiscover(flags);
     else if (command === 'tailor') await cmdTailor(flags);
-    else if (command === 'apply') await cmdApply(flags);
     else if (command === 'batch') await cmdBatch(flags);
     else if (command === 'status') cmdStatus();
     else printHelp();
